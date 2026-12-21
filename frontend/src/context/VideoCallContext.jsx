@@ -83,6 +83,7 @@ export function VideoCallProvider({ children }) {
     const [connectionQuality, setConnectionQuality] = useState({ label: "Good", level: 3, rttMs: null });
     const [missedCallNotice, setMissedCallNotice] = useState(null);
     const [callError, setCallError] = useState(null);
+    const [mediaPermissionHelp, setMediaPermissionHelp] = useState(null); // { message, micState, camState }
     const [acceptingCall, setAcceptingCall] = useState(false);
     const [activeCallChatId, setActiveCallChatId] = useState(null);
     const isAcceptingCallRef = useRef(false);
@@ -243,42 +244,67 @@ export function VideoCallProvider({ children }) {
         });
     }, []);
 
+    const checkMediaPermissions = useCallback(async () => {
+        const result = { mic: "unknown", cam: "unknown" };
+        if (!navigator.permissions?.query) return result;
+        try {
+            const micPerm = await navigator.permissions.query({ name: "microphone" });
+            result.mic = micPerm.state;
+        } catch {
+            // Safari/older browsers may not support permissions.query for microphone
+        }
+        try {
+            const camPerm = await navigator.permissions.query({ name: "camera" });
+            result.cam = camPerm.state;
+        } catch {
+            // ignore
+        }
+        return result;
+    }, []);
+
     // -----------------------
-    // Get Camera + Mic (respects voice vs video call, with constraint fallbacks)
+    // Get Camera + Mic (respects voice vs video call, with constraint & single-device fallbacks)
     // -----------------------
     const getMedia = useCallback(
         async (type = "video") => {
+            if (!window.isSecureContext) {
+                throw new Error("Camera & microphone require HTTPS (use your Vercel URL or localhost).");
+            }
             if (!navigator.mediaDevices?.getUserMedia) {
-                throw new Error("Camera & microphone access requires HTTPS or localhost.");
+                throw new Error("This browser does not support camera/microphone access.");
             }
             const wantVideo = type === "video";
             let stream = null;
             let actualVideo = wantVideo;
 
-            try {
-                stream = await navigator.mediaDevices.getUserMedia({
-                    audio: true,
-                    video: wantVideo ? { facingMode: facingModeRef.current } : false,
-                });
-            } catch (err) {
-                if (wantVideo && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
-                    // Retry without facingMode constraint
-                    try {
-                        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-                    } catch (fallbackErr) {
-                        // Fall back to audio-only if camera is busy/missing but user allowed mic
-                        if (fallbackErr.name === "NotFoundError" || fallbackErr.name === "NotReadableError") {
-                            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-                            actualVideo = false;
-                        } else {
-                            throw fallbackErr;
-                        }
-                    }
-                } else {
-                    throw err;
+            const attempts = wantVideo
+                ? [
+                      { audio: true, video: { facingMode: facingModeRef.current } },
+                      { audio: true, video: true },
+                      { audio: true, video: false },
+                      { audio: false, video: true },
+                  ]
+                : [{ audio: true, video: false }];
+
+            let lastErr = null;
+            for (const constraints of attempts) {
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    actualVideo = Boolean(constraints.video) && stream.getVideoTracks().length > 0;
+                    lastErr = null;
+                    break;
+                } catch (err) {
+                    lastErr = err;
+                    // If user/browser explicitly denied BOTH or this is the last attempt, try next fallback if video-only/audio-only might work
+                    if (err?.name === "SecurityError") break;
                 }
             }
 
+            if (!stream) {
+                throw lastErr || new Error("Could not access microphone or camera.");
+            }
+
+            setMediaPermissionHelp(null);
             setLocalStream(stream);
             localStreamRef.current = stream;
             setIsVideoEnabled(actualVideo && stream.getVideoTracks().length > 0);
@@ -466,16 +492,29 @@ export function VideoCallProvider({ children }) {
                 return true;
             } catch (err) {
                 console.error("Cannot start call:", err);
-                const msg =
-                    err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
-                        ? "Microphone/camera permission denied. Please allow access and try again."
-                        : err?.message || "Could not start call.";
+                const perms = await checkMediaPermissions();
+                const isDenied =
+                    err?.name === "NotAllowedError" ||
+                    err?.name === "PermissionDeniedError" ||
+                    perms.mic === "denied" ||
+                    (normalizedType === "video" && perms.cam === "denied");
+                const msg = isDenied
+                    ? "Camera/microphone access is blocked in your browser."
+                    : err?.message || `Could not access mic/camera (${err?.name || "error"}).`;
                 setCallError(msg);
+                setMediaPermissionHelp({
+                    message: msg,
+                    errorName: err?.name || "Error",
+                    micState: perms.mic,
+                    camState: perms.cam,
+                    isSecure: window.isSecureContext,
+                    callType: normalizedType,
+                });
                 cleanupCall();
                 return false;
             }
         },
-        [ensureSocketReady, getMedia, cleanupCall]
+        [ensureSocketReady, getMedia, checkMediaPermissions, cleanupCall]
     );
 
     // -----------------------
@@ -573,29 +612,40 @@ export function VideoCallProvider({ children }) {
             return true;
         } catch (err) {
             console.error("Error accepting call:", err);
-            const msg =
-                err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
-                    ? "Camera/microphone permission denied. Call cancelled."
-                    : err?.message || "Could not connect call.";
+            const perms = await checkMediaPermissions();
+            const isDenied =
+                err?.name === "NotAllowedError" ||
+                err?.name === "PermissionDeniedError" ||
+                perms.mic === "denied" ||
+                (type === "video" && perms.cam === "denied");
+            const msg = isDenied
+                ? "Camera/microphone access is blocked in your browser. Allow permission in your browser bar and tap Retry."
+                : err?.message || `Could not access mic/camera (${err?.name || "error"}).`;
             setCallError(msg);
-
-            // Always notify caller so their device stops dialing!
-            try {
-                const sock = await ensureSocketReady();
-                sock.emit("call_rejected", { chatId: targetChatId, reason: "media_error" });
-            } catch {
-                // ignore if offline
-            }
-
-            cleanupCall();
+            setMediaPermissionHelp({
+                message: msg,
+                errorName: err?.name || "Error",
+                micState: perms.mic,
+                camState: perms.cam,
+                isSecure: window.isSecureContext,
+                callType: type,
+                isIncoming: true,
+            });
+            // Keep incomingCall open so the user can allow permission and tap Accept/Retry, or tap Decline!
+            isAcceptingCallRef.current = false;
+            setAcceptingCall(false);
+            setCallStatus("ringing");
+            chatIdRef.current = null;
             return false;
         }
-    }, [incomingCall, getMedia, ensureSocketReady, createPeer, cleanupCall]);
+    }, [incomingCall, getMedia, ensureSocketReady, createPeer, checkMediaPermissions]);
 
     // -----------------------
     // Reject Call
     // -----------------------
     const rejectCall = useCallback(() => {
+        setMediaPermissionHelp(null);
+        setCallError(null);
         if (!incomingCall) return;
         const sock = socketRef.current;
         if (sock) {
@@ -921,6 +971,8 @@ export function VideoCallProvider({ children }) {
                 setMissedCallNotice,
                 callError,
                 setCallError,
+                mediaPermissionHelp,
+                setMediaPermissionHelp,
                 acceptingCall,
                 activeCallChatId,
                 isVideoEnabled,

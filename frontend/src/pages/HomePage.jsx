@@ -154,7 +154,7 @@ export default function HomePage() {
     return (
         <div className="app-viewport-shell w-full flex flex-col bg-light-surface text-light-on-surface font-body antialiased overflow-hidden">
             {/* Full-bleed Split Shell */}
-            <div className="flex-1 grid grid-cols-1 md:grid-cols-12 min-h-0 bg-light-surface-container-lowest">
+            <div className="flex-1 grid grid-cols-1 md:grid-cols-12 grid-rows-[minmax(0,1fr)] min-h-0 bg-light-surface-container-lowest">
                 {/* ===== LEFT SIDEBAR ===== */}
                 <aside
                     className={`${

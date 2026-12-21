@@ -5,6 +5,7 @@ import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import CallPiPOverlay from "./components/CallPiPOverlay";
 import NotificationToasts from "./components/NotificationToasts";
+import MediaPermissionModal from "./components/MediaPermissionModal";
 
 // Code splitting — lazy-load heavy pages
 const HomePage = lazy(() => import("./pages/HomePage"));
@@ -70,6 +71,7 @@ function App() {
     <>
     <CallPiPOverlay />
     <NotificationToasts />
+    <MediaPermissionModal />
     <Suspense fallback={<LoadingScreen label="Loading page..." />}>
       <Routes>
         <Route

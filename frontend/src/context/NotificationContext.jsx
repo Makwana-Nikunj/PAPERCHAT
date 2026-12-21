@@ -187,7 +187,7 @@ export function NotificationProvider({ children }) {
     }, []);
 
     const notifyNewMessage = useCallback(
-        (message, chat) => {
+        (message, chat, { silentVisual = false } = {}) => {
             const prefs = prefsRef.current;
             const isGroup = Boolean(chat?.is_group);
             if (isGroup && prefs.group_messages === false) return;
@@ -195,6 +195,8 @@ export function NotificationProvider({ children }) {
             if (chat?.is_muted) return;
 
             playNotificationSound(prefs.sound);
+
+            if (silentVisual) return;
 
             const senderTitle = message.sender_name || chat?.partner_name || "New message";
             const rawText = message.content

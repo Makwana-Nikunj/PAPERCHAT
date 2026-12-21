@@ -111,6 +111,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
 
     const messagesEndRef = useRef(null);
+    const messagesContainerRef = useRef(null);
     const inputRef = useRef(null);
     const fileInputRef = useRef(null);
     const messageRefs = useRef({});
@@ -154,10 +155,23 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         isTypingRef.current = false;
     }, [chat?.id]);
 
-    // Auto-scroll on new messages or typing bubble
+    // Scroll ONLY the inner message list container on new messages (never outer viewport)
     useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages.length, isPartnerTyping]);
+        const el = messagesContainerRef.current;
+        if (!el) return;
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }, [messages.length]);
+
+    // When partner starts typing, nudge inner list only if already near bottom
+    useEffect(() => {
+        if (!isPartnerTyping) return;
+        const el = messagesContainerRef.current;
+        if (!el) return;
+        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        if (distanceFromBottom < 120) {
+            el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        }
+    }, [isPartnerTyping]);
 
     // Clear active edit/reply state if target message is deleted
     useEffect(() => {
@@ -608,7 +622,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     if (!chat) return null;
 
     return (
-        <main className="flex-1 md:col-span-8 lg:col-span-8 flex flex-col min-h-0 overflow-hidden bg-whatsapp-sand relative">
+        <main className="h-full flex-1 md:col-span-8 lg:col-span-8 flex flex-col min-h-0 overflow-hidden bg-whatsapp-sand relative">
             {/* Reconnection Banner (FR-43) */}
             {connectionStatus !== "connected" && (
                 <div className="px-gutter-md py-1.5 bg-light-tertiary-container text-light-on-tertiary-container font-label text-label-sm flex items-center justify-center gap-gutter-xs shrink-0">
@@ -798,7 +812,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             )}
 
             {/* Message List */}
-            <div className="flex-1 min-h-0 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto overscroll-contain">
+            <div ref={messagesContainerRef} className="flex-1 min-h-0 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto overscroll-contain">
                 {loadingMessages ? (
                     <div className="flex-1 flex items-center justify-center">
                         <div className="w-8 h-8 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
@@ -1226,7 +1240,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             ) : (
                 <form
                     onSubmit={handleSend}
-                    className="relative p-gutter-sm md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
+                    className="relative px-2 pt-1 pb-1.5 md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
                 >
                     <input
                         ref={fileInputRef}
@@ -1288,7 +1302,8 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                     setShowEmojiPicker(false);
                                     setTimeout(() => {
                                         window.scrollTo(0, 0);
-                                        messagesEndRef.current?.scrollIntoView({ block: "end" });
+                                        const el = messagesContainerRef.current;
+                                        if (el) el.scrollTop = el.scrollHeight;
                                     }, 150);
                                 }}
                                 className="w-full py-1 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-[16px] md:text-body-md"

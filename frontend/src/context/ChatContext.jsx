@@ -176,9 +176,11 @@ export function ChatProvider({ children }) {
                 sock.emit("mark_delivered", { chatId: message.chat_id });
             }
 
-            if (!isOwn && (!isActive || document.hidden)) {
+            if (!isOwn) {
                 const targetChat = chatsRef.current.find((c) => Number(c.id) === Number(message.chat_id));
-                notifyNewMessageRef.current?.(message, targetChat);
+                notifyNewMessageRef.current?.(message, targetChat, {
+                    silentVisual: Boolean(isActive && !document.hidden),
+                });
             }
 
             // Update chat list preview
