@@ -16,27 +16,55 @@ const storage = multer.diskStorage({
     },
     filename: (req, file, cb) => {
         cb(null, Date.now() + "_" + file.originalname);
-    }
+    },
 });
 
-function fileFilter(req, file, cb) {
+function imageFileFilter(req, file, cb) {
     const ext = path.extname(file.originalname).toLowerCase();
-
     const imageExt = [".jpg", ".jpeg", ".png", ".webp"];
 
-    // For any other field, check if it's a valid image
     if (imageExt.includes(ext)) {
         return cb(null, true);
     }
 
-    // Reject if not a valid image or video
     return cb(new Error(`Invalid file format for field: ${file.fieldname}`), false);
+}
+
+const ALLOWED_MEDIA_EXTS = new Set([
+    ".jpg", ".jpeg", ".png", ".webp", ".gif",
+    ".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v",
+    ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".flac",
+]);
+
+function mediaFileFilter(req, file, cb) {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    const mime = (file.mimetype || "").toLowerCase();
+
+    if (
+        mime.startsWith("image/") ||
+        mime.startsWith("video/") ||
+        mime.startsWith("audio/") ||
+        ALLOWED_MEDIA_EXTS.has(ext)
+    ) {
+        return cb(null, true);
+    }
+
+    return cb(new Error(`Unsupported media file format: ${file.originalname || file.mimetype}`), false);
 }
 
 export const upload = multer({
     storage,
-    fileFilter,
+    fileFilter: imageFileFilter,
     limits: {
-        fileSize: 500 * 1024 * 1024 // 500MB limit for video files
-    }
+        fileSize: 50 * 1024 * 1024,
+    },
+});
+
+export const uploadMedia = multer({
+    storage,
+    fileFilter: mediaFileFilter,
+    limits: {
+        fileSize: 500 * 1024 * 1024, // 500MB limit for video/media files
+        files: 10,
+    },
 });

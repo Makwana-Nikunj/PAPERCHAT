@@ -7,6 +7,7 @@ import { Server } from 'socket.io';
 import { initChatSocket } from "./sockets/chat.sockets.js";
 import performanceMiddleware from "./middleware/performance.middleware.js";
 const app = express();
+app.set("trust proxy", 1);
 const server = createServer(app);
 
 const defaultOrigins = ["http://localhost:5173", "http://localhost:5174", "https://paperchat-zeta.vercel.app"];
@@ -46,11 +47,15 @@ import userRouter from "./routes/user.routes.js";
 import chatRouter from "./routes/chats.routes.js";
 import messageRouter from "./routes/messages.routes.js";
 import requestRouter from "./routes/requests.routes.js";
+import callRouter from "./routes/calls.routes.js";
+import notificationRouter from "./routes/notifications.routes.js";
 
 app.use("/api/users", userRouter);
 app.use("/api/chats", chatRouter);
 app.use("/api/messages", messageRouter);
 app.use("/api/requests", requestRouter);
+app.use("/api/calls", callRouter);
+app.use("/api/notifications", notificationRouter);
 
 // Health check endpoint for keep-alive pings
 app.get("/api/health", (req, res) => {

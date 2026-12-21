@@ -115,12 +115,16 @@ const acceptRequest = asyncHandler(async (req, res) => {
 
         // Get partner info for the sender (the receiver/acceptor's info)
         const receiverInfo = await sql`
-            SELECT id, username, avatar FROM users WHERE id = ${receiverId}
+            SELECT id, username, display_name, avatar, bio,
+                   CASE WHEN COALESCE(show_last_seen, TRUE) THEN last_seen ELSE NULL END AS last_seen
+            FROM users WHERE id = ${receiverId}
         `;
 
         // Get partner info for the receiver (the sender's info)
         const senderInfo = await sql`
-            SELECT id, username, avatar FROM users WHERE id = ${senderId}
+            SELECT id, username, display_name, avatar, bio,
+                   CASE WHEN COALESCE(show_last_seen, TRUE) THEN last_seen ELSE NULL END AS last_seen
+            FROM users WHERE id = ${senderId}
         `;
 
         // Emit to sender — they see the acceptor as their partner
@@ -129,9 +133,13 @@ const acceptRequest = asyncHandler(async (req, res) => {
                 id: chatId,
                 user1_id: senderId,
                 user2_id: receiverId,
-                partner_name: receiverInfo[0].username,
+                partner_name: receiverInfo[0].display_name || receiverInfo[0].username,
+                partner_username: receiverInfo[0].username,
+                partner_display_name: receiverInfo[0].display_name,
+                partner_bio: receiverInfo[0].bio,
                 partner_avatar: receiverInfo[0].avatar,
                 partner_id: receiverInfo[0].id,
+                partner_last_seen: receiverInfo[0].last_seen,
                 last_message: null,
                 last_message_time: null,
                 created_at: newChat[0].created_at
@@ -144,9 +152,13 @@ const acceptRequest = asyncHandler(async (req, res) => {
                 id: chatId,
                 user1_id: senderId,
                 user2_id: receiverId,
-                partner_name: senderInfo[0].username,
+                partner_name: senderInfo[0].display_name || senderInfo[0].username,
+                partner_username: senderInfo[0].username,
+                partner_display_name: senderInfo[0].display_name,
+                partner_bio: senderInfo[0].bio,
                 partner_avatar: senderInfo[0].avatar,
                 partner_id: senderInfo[0].id,
+                partner_last_seen: senderInfo[0].last_seen,
                 last_message: null,
                 last_message_time: null,
                 created_at: newChat[0].created_at

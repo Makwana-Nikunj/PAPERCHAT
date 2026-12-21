@@ -1,4 +1,7 @@
-const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000/api";
+const DEFAULT_API_URL = import.meta.env.PROD
+    ? "https://chattly-ytdr.onrender.com/api"
+    : "http://localhost:3000/api";
+const BASE_URL = import.meta.env.VITE_API_URL || DEFAULT_API_URL;
 
 function getAccessToken() {
     return localStorage.getItem("accessToken");
@@ -93,4 +96,118 @@ const api = {
     delete: (endpoint) => request(endpoint, { method: "DELETE" }),
 };
 
-export { api, getAccessToken, setAccessToken };
+/**
+ * Upload chat media via XMLHttpRequest to support real upload progress (FR-56)
+ * and cancellation via AbortSignal (FR-57).
+ */
+async function uploadChatMedia(chatId, formData, { onProgress, signal } = {}) {
+    const runXhr = (token) =>
+        new Promise((resolve, reject) => {
+            if (signal?.aborted) {
+                reject(new DOMException("Upload cancelled", "AbortError"));
+                return;
+            }
+
+            const xhr = new XMLHttpRequest();
+            xhr.open("POST", `${BASE_URL}/messages/${chatId}/media`, true);
+            xhr.withCredentials = true;
+            if (token) {
+                xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+            }
+
+            const handleAbort = () => {
+                xhr.abort();
+            };
+            signal?.addEventListener("abort", handleAbort, { once: true });
+
+            xhr.upload.onprogress = (evt) => {
+                if (evt.lengthComputable && typeof onProgress === "function") {
+                    const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
+                    onProgress(pct, evt.loaded, evt.total);
+                }
+            };
+
+            xhr.onload = () => {
+                signal?.removeEventListener("abort", handleAbort);
+                let json = null;
+                try {
+                    json = JSON.parse(xhr.responseText || "{}");
+                } catch {
+                    json = null;
+                }
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    resolve(json);
+                } else {
+                    const err = new Error(json?.message || `Upload failed (${xhr.status})`);
+                    err.status = xhr.status;
+                    reject(err);
+                }
+            };
+
+            xhr.onerror = () => {
+                signal?.removeEventListener("abort", handleAbort);
+                reject(new Error("Network error during upload"));
+            };
+
+            xhr.onabort = () => {
+                signal?.removeEventListener("abort", handleAbort);
+                reject(new DOMException("Upload cancelled", "AbortError"));
+            };
+
+            xhr.send(formData);
+        });
+
+    try {
+        return await runXhr(getAccessToken());
+    } catch (err) {
+        if (err.status === 401) {
+            const newToken = await refreshToken();
+            if (newToken) {
+                return await runXhr(newToken);
+            }
+        }
+        throw err;
+    }
+}
+
+/**
+ * Download media with streaming byte progress (FR-53 & FR-56).
+ */
+async function downloadMediaWithProgress(url, fileName, onProgress) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+
+    const total = Number(res.headers.get("content-length")) || 0;
+    const reader = res.body?.getReader?.();
+
+    let blob;
+    if (reader) {
+        const chunks = [];
+        let loaded = 0;
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            loaded += value.length;
+            if (total > 0 && typeof onProgress === "function") {
+                onProgress(Math.min(100, Math.round((loaded / total) * 100)));
+            }
+        }
+        blob = new Blob(chunks);
+    } else {
+        blob = await res.blob();
+    }
+
+    if (typeof onProgress === "function") onProgress(100);
+
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = fileName || "chattly-media";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+}
+
+export { api, getAccessToken, setAccessToken, uploadChatMedia, downloadMediaWithProgress };

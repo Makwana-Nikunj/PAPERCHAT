@@ -6,6 +6,8 @@ import {
     refreshAccessToken,
     getCurrentUser,
     changeUsername,
+    updateProfile,
+    updatePrivacy,
     changeAvatar,
     changePassword,
     searchUsers
@@ -26,6 +28,8 @@ router.route("/refresh-token").post(refreshAccessToken);
 // Protected routes
 router.route("/logout").post(verifyJwt, logoutUser);
 router.route("/me").get(verifyJwt, getCurrentUser);
+router.route("/profile").patch(verifyJwt, updateProfile);
+router.route("/privacy").patch(verifyJwt, updatePrivacy);
 router.route("/change-username").patch(verifyJwt, changeUsername);
 router.route("/change-avatar").patch(
     verifyJwt,

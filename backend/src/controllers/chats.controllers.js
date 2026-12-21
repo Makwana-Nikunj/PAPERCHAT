@@ -3,7 +3,6 @@ import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
 
-
 const getUserChats = asyncHandler(async (req, res) => {
     const userId = req.user?.id;
 
@@ -13,19 +12,72 @@ const getUserChats = asyncHandler(async (req, res) => {
             c.user1_id,
             c.user2_id,
             c.created_at,
-            CASE WHEN c.user1_id = ${userId} THEN u2.username ELSE u1.username END AS partner_name,
+            CASE WHEN c.user1_id = ${userId} THEN COALESCE(NULLIF(u2.display_name, ''), u2.username) ELSE COALESCE(NULLIF(u1.display_name, ''), u1.username) END AS partner_name,
+            CASE WHEN c.user1_id = ${userId} THEN u2.username ELSE u1.username END AS partner_username,
+            CASE WHEN c.user1_id = ${userId} THEN u2.display_name ELSE u1.display_name END AS partner_display_name,
+            CASE WHEN c.user1_id = ${userId} THEN u2.bio ELSE u1.bio END AS partner_bio,
             CASE WHEN c.user1_id = ${userId} THEN u2.avatar ELSE u1.avatar END AS partner_avatar,
             CASE WHEN c.user1_id = ${userId} THEN u2.id ELSE u1.id END AS partner_id,
+            CASE
+                WHEN c.user1_id = ${userId} THEN (CASE WHEN COALESCE(u2.show_last_seen, TRUE) THEN u2.last_seen ELSE NULL END)
+                ELSE (CASE WHEN COALESCE(u1.show_last_seen, TRUE) THEN u1.last_seen ELSE NULL END)
+            END AS partner_last_seen,
             (
-                SELECT content FROM messages
+                SELECT
+                    CASE
+                        WHEN COALESCE(deleted_for_everyone, FALSE) THEN 'This message was deleted'
+                        WHEN NULLIF(content, '') IS NOT NULL THEN content
+                        WHEN message_type = 'image' THEN '📷 Photo'
+                        WHEN message_type = 'video' THEN '🎥 Video'
+                        WHEN message_type = 'voice' THEN '🎤 Voice message'
+                        WHEN message_type = 'audio' THEN '🎵 Audio'
+                        WHEN message_type = 'media' THEN '📎 Media attachments'
+                        ELSE '📎 Attachment'
+                    END
+                FROM messages
                 WHERE chat_id = c.id
+                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
                 ORDER BY created_at DESC LIMIT 1
             ) AS last_message,
             (
                 SELECT created_at FROM messages
                 WHERE chat_id = c.id
+                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
                 ORDER BY created_at DESC LIMIT 1
-            ) AS last_message_time
+            ) AS last_message_time,
+            (
+                SELECT sender_id FROM messages
+                WHERE chat_id = c.id
+                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
+                ORDER BY created_at DESC LIMIT 1
+            ) AS last_message_sender_id,
+            (
+                SELECT COALESCE(status, CASE WHEN is_read THEN 'read' WHEN COALESCE(is_delivered, FALSE) THEN 'delivered' ELSE 'sent' END)
+                FROM messages
+                WHERE chat_id = c.id
+                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
+                ORDER BY created_at DESC LIMIT 1
+            ) AS last_message_status,
+            (
+                SELECT COUNT(*)::int FROM messages
+                WHERE chat_id = c.id
+                  AND sender_id != ${userId}
+                  AND COALESCE(is_read, FALSE) = FALSE
+                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
+            ) AS unread_count,
+            EXISTS (
+                SELECT 1 FROM muted_chats mc
+                WHERE mc.chat_id = c.id
+                  AND mc.user_id = ${userId}
+                  AND (mc.muted_until IS NULL OR mc.muted_until > NOW())
+            ) AS is_muted,
+            (
+                SELECT mc.muted_until FROM muted_chats mc
+                WHERE mc.chat_id = c.id
+                  AND mc.user_id = ${userId}
+                  AND (mc.muted_until IS NULL OR mc.muted_until > NOW())
+                LIMIT 1
+            ) AS muted_until
         FROM chats c
         JOIN users u1 ON c.user1_id = u1.id
         JOIN users u2 ON c.user2_id = u2.id
@@ -40,11 +92,10 @@ const deleteChat = asyncHandler(async (req, res) => {
     const { chatId } = req.params || {};
     const userId = req.user?.id;
 
-    // Validate chatId
     if (!chatId) {
         throw new ApiError(400, "Chat ID is required");
     }
-    // Check if chat exists and user is a participant
+
     const chat = await sql`
         SELECT id, user1_id, user2_id FROM chats WHERE id = ${chatId}
     `;
@@ -56,13 +107,11 @@ const deleteChat = asyncHandler(async (req, res) => {
     if (!isParticipant) {
         throw new ApiError(403, "You are not authorized to delete this chat");
     }
-    // Delete chat
+
     await sql`
         DELETE FROM chats WHERE id = ${chatId}
     `;
     return res.status(200).json(new ApiResponse(200, {}, "Chat deleted successfully"));
 });
-
-
 
 export { getUserChats, deleteChat };

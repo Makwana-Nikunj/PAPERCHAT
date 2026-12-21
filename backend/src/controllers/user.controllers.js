@@ -3,6 +3,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
 import { uploadOnCloudinary, deleteFromCloudinary } from "../utils/cloudinary.js";
+import { syncUserPrivacy } from "../sockets/chat.sockets.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 
@@ -83,9 +84,12 @@ const registerUser = asyncHandler(async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 10);
 
     const newUser = await sql`
-        INSERT INTO users (username, email, password_hash, avatar, avatar_public_id)
-        VALUES (${username.toLowerCase()}, ${email}, ${passwordHash}, ${avatarUrl}, ${avatarPublicId})
-        RETURNING id, username, email, avatar, created_at
+        INSERT INTO users (username, display_name, email, password_hash, avatar, avatar_public_id)
+        VALUES (${username.toLowerCase()}, ${username.trim()}, ${email}, ${passwordHash}, ${avatarUrl}, ${avatarPublicId})
+        RETURNING id, username, display_name, email, avatar, bio, phone,
+                  COALESCE(show_online_status, TRUE) AS show_online_status,
+                  COALESCE(show_last_seen, TRUE) AS show_last_seen,
+                  last_seen, created_at
     `;
 
     if (!newUser || newUser.length === 0) {
@@ -109,7 +113,10 @@ const loginUser = asyncHandler(async (req, res) => {
     }
 
     const users = await sql`
-        SELECT id, username, email, password_hash, avatar, created_at
+        SELECT id, username, display_name, email, password_hash, avatar, bio, phone,
+               COALESCE(show_online_status, TRUE) AS show_online_status,
+               COALESCE(show_last_seen, TRUE) AS show_last_seen,
+               last_seen, created_at
         FROM users WHERE email = ${email}
     `;
 
@@ -181,7 +188,10 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
 
 const getCurrentUser = asyncHandler(async (req, res) => {
     const users = await sql`
-        SELECT id, username, email, avatar, created_at, updated_at
+        SELECT id, username, display_name, email, avatar, bio, phone,
+               COALESCE(show_online_status, TRUE) AS show_online_status,
+               COALESCE(show_last_seen, TRUE) AS show_last_seen,
+               last_seen, created_at, updated_at
         FROM users WHERE id = ${req.user.id}
     `;
 
@@ -211,10 +221,98 @@ const changeUsername = asyncHandler(async (req, res) => {
     const updated = await sql`
         UPDATE users SET username = ${username.toLowerCase()}
         WHERE id = ${req.user.id}
-        RETURNING id, username, email, avatar, created_at, updated_at
+        RETURNING id, username, display_name, email, avatar, bio, phone,
+                  COALESCE(show_online_status, TRUE) AS show_online_status,
+                  COALESCE(show_last_seen, TRUE) AS show_last_seen,
+                  last_seen, created_at, updated_at
     `;
 
     return res.status(200).json(new ApiResponse(200, updated[0], "Username updated successfully"));
+});
+
+const updateProfile = asyncHandler(async (req, res) => {
+    const { display_name, bio, phone } = req.body || {};
+
+    const cleanDisplayName = display_name !== undefined ? String(display_name).trim() : undefined;
+    const cleanBio = bio !== undefined ? String(bio).trim() : undefined;
+    const cleanPhone = phone !== undefined ? String(phone).trim() : undefined;
+
+    if (cleanDisplayName !== undefined && cleanDisplayName.length > 100) {
+        throw new ApiError(400, "Display name must be 100 characters or fewer");
+    }
+    if (cleanBio !== undefined && cleanBio.length > 300) {
+        throw new ApiError(400, "Bio must be 300 characters or fewer");
+    }
+    if (cleanPhone !== undefined && cleanPhone.length > 30) {
+        throw new ApiError(400, "Phone number must be 30 characters or fewer");
+    }
+
+    const currentRows = await sql`
+        SELECT display_name, bio, phone FROM users WHERE id = ${req.user.id}
+    `;
+    if (currentRows.length === 0) {
+        throw new ApiError(404, "User not found");
+    }
+
+    const nextDisplayName = cleanDisplayName !== undefined ? (cleanDisplayName || null) : currentRows[0].display_name;
+    const nextBio = cleanBio !== undefined ? (cleanBio || null) : currentRows[0].bio;
+    const nextPhone = cleanPhone !== undefined ? (cleanPhone || null) : currentRows[0].phone;
+
+    const updated = await sql`
+        UPDATE users
+        SET display_name = ${nextDisplayName},
+            bio = ${nextBio},
+            phone = ${nextPhone}
+        WHERE id = ${req.user.id}
+        RETURNING id, username, display_name, email, avatar, bio, phone,
+                  COALESCE(show_online_status, TRUE) AS show_online_status,
+                  COALESCE(show_last_seen, TRUE) AS show_last_seen,
+                  last_seen, created_at, updated_at
+    `;
+
+    return res.status(200).json(new ApiResponse(200, updated[0], "Profile updated successfully"));
+});
+
+const updatePrivacy = asyncHandler(async (req, res) => {
+    const { show_online_status, show_last_seen } = req.body || {};
+
+    if (show_online_status !== undefined && typeof show_online_status !== "boolean") {
+        throw new ApiError(400, "show_online_status must be a boolean");
+    }
+    if (show_last_seen !== undefined && typeof show_last_seen !== "boolean") {
+        throw new ApiError(400, "show_last_seen must be a boolean");
+    }
+
+    const currentRows = await sql`
+        SELECT COALESCE(show_online_status, TRUE) AS show_online_status,
+               COALESCE(show_last_seen, TRUE) AS show_last_seen
+        FROM users WHERE id = ${req.user.id}
+    `;
+    if (currentRows.length === 0) {
+        throw new ApiError(404, "User not found");
+    }
+
+    const nextOnline = show_online_status !== undefined ? show_online_status : currentRows[0].show_online_status;
+    const nextLastSeen = show_last_seen !== undefined ? show_last_seen : currentRows[0].show_last_seen;
+
+    const updated = await sql`
+        UPDATE users
+        SET show_online_status = ${nextOnline},
+            show_last_seen = ${nextLastSeen}
+        WHERE id = ${req.user.id}
+        RETURNING id, username, display_name, email, avatar, bio, phone,
+                  COALESCE(show_online_status, TRUE) AS show_online_status,
+                  COALESCE(show_last_seen, TRUE) AS show_last_seen,
+                  last_seen, created_at, updated_at
+    `;
+
+    syncUserPrivacy(req.user.id, {
+        showOnline: updated[0].show_online_status,
+        showLastSeen: updated[0].show_last_seen,
+        lastSeen: updated[0].last_seen,
+    });
+
+    return res.status(200).json(new ApiResponse(200, updated[0], "Privacy settings updated successfully"));
 });
 
 const changeAvatar = asyncHandler(async (req, res) => {
@@ -244,7 +342,10 @@ const changeAvatar = asyncHandler(async (req, res) => {
     const updated = await sql`
         UPDATE users SET avatar = ${uploadedAvatar.secure_url}, avatar_public_id = ${uploadedAvatar.public_id}
         WHERE id = ${req.user.id}
-        RETURNING id, username, email, avatar, created_at, updated_at
+        RETURNING id, username, display_name, email, avatar, bio, phone,
+                  COALESCE(show_online_status, TRUE) AS show_online_status,
+                  COALESCE(show_last_seen, TRUE) AS show_last_seen,
+                  last_seen, created_at, updated_at
     `;
 
     return res.status(200).json(new ApiResponse(200, updated[0], "Avatar updated successfully"));
@@ -286,9 +387,10 @@ const searchUsers = asyncHandler(async (req, res) => {
     }
 
     const users = await sql`
-        SELECT id, username, avatar
+        SELECT id, username, display_name, avatar, bio
         FROM users
-        WHERE LOWER(username) LIKE ${'%' + query.toLowerCase() + '%'}
+        WHERE (LOWER(username) LIKE ${'%' + query.toLowerCase() + '%'}
+           OR LOWER(COALESCE(display_name, '')) LIKE ${'%' + query.toLowerCase() + '%'})
           AND id != ${req.user.id}
         LIMIT 20
     `;
@@ -304,6 +406,8 @@ export {
     refreshAccessToken,
     getCurrentUser,
     changeUsername,
+    updateProfile,
+    updatePrivacy,
     changeAvatar,
     changePassword,
     searchUsers

@@ -1,8 +1,9 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { useVideoCall } from "../context/useVideoCall";
+import ChatThread from "../components/ChatThread";
 
 export default function HomePage() {
     const navigate = useNavigate();
@@ -13,30 +14,32 @@ export default function HomePage() {
         acceptRequest,
         rejectRequest,
         loadRequests,
-        messages,
-        loadingMessages,
-        sendMessage,
-        editMessage,
-        deleteMessage,
         switchChat,
         activeChat,
+        typingUsers,
         isUserOnline,
         socketConnected,
     } = useChat();
-    const { incomingCall, setIncomingCall, startCall, acceptCall, rejectCall, callStatus } = useVideoCall();
+    const {
+        incomingCall,
+        setIncomingCall,
+        startCall,
+        acceptCall,
+        rejectCall,
+        callStatus,
+        callHistory,
+        loadingHistory,
+        deleteCallLog,
+        missedCallNotice,
+        setMissedCallNotice,
+    } = useVideoCall();
 
     const [search, setSearch] = useState("");
     const [activeFilter, setActiveFilter] = useState("all");
-    const [input, setInput] = useState("");
-    const [editingId, setEditingId] = useState(null);
-    const [editContent, setEditContent] = useState("");
-    const [contextMenu, setContextMenu] = useState(null);
-    const messagesEndRef = useRef(null);
-    const inputRef = useRef(null);
 
     useEffect(() => {
         loadRequests();
-    }, []);
+    }, [loadRequests]);
 
     useEffect(() => {
         if (incomingCall && !incomingCall.callerName) {
@@ -49,16 +52,6 @@ export default function HomePage() {
         }
     }, [incomingCall, chats, setIncomingCall]);
 
-    useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages]);
-
-    useEffect(() => {
-        const handleClick = () => setContextMenu(null);
-        window.addEventListener("click", handleClick);
-        return () => window.removeEventListener("click", handleClick);
-    }, []);
-
     const getInitial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
 
     const handleLogout = async () => {
@@ -67,56 +60,11 @@ export default function HomePage() {
     };
 
     const filteredChats = chats.filter((chat) => {
-        if (activeFilter === "unread" && !(chat.unread_count > 0)) {
-            return false;
-        }
         if (search.trim()) {
             return chat.partner_name?.toLowerCase().includes(search.toLowerCase());
         }
         return true;
     });
-
-    const handleChatClick = (chat) => {
-        switchChat(chat);
-        setInput("");
-        setEditingId(null);
-        setContextMenu(null);
-    };
-
-    const handleSend = (e) => {
-        e.preventDefault();
-        if (!input.trim() || !activeChat) return;
-        sendMessage(activeChat.id, input);
-        setInput("");
-        inputRef.current?.focus();
-    };
-
-    const handleContextMenu = (e, msg) => {
-        if (msg.sender_id !== user?.id) return;
-        e.preventDefault();
-        setContextMenu({ x: e.clientX, y: e.clientY, messageId: msg.id, content: msg.content });
-    };
-
-    const handleEdit = () => {
-        if (!contextMenu) return;
-        setEditingId(contextMenu.messageId);
-        setEditContent(contextMenu.content);
-        setContextMenu(null);
-    };
-
-    const handleEditSubmit = (e) => {
-        e.preventDefault();
-        if (!editContent.trim()) return;
-        editMessage(editingId, editContent);
-        setEditingId(null);
-        setEditContent("");
-    };
-
-    const handleDelete = () => {
-        if (!contextMenu) return;
-        deleteMessage(contextMenu.messageId);
-        setContextMenu(null);
-    };
 
     const parseUTC = (dateStr) => {
         if (!dateStr) return new Date();
@@ -128,20 +76,37 @@ export default function HomePage() {
     };
 
     const formatTime = (dateStr) => {
-        const date = parseUTC(dateStr);
-        return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        return parseUTC(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     };
 
-    const handleBackToSidebar = () => {
-        switchChat(null);
-    };
-
-    const handleStartCall = () => {
+    const handleStartCall = (type = "video") => {
         if (!activeChat) return;
-        startCall(activeChat.id);
-        navigate(`/call/${activeChat.id}`, {
-            state: { partnerName: activeChat.partner_name, partnerAvatar: activeChat.partner_avatar },
+        startCall(activeChat.id, type, {
+            name: activeChat.partner_name,
+            avatar: activeChat.partner_avatar,
         });
+        navigate(`/call/${activeChat.id}`, {
+            state: { partnerName: activeChat.partner_name, partnerAvatar: activeChat.partner_avatar, callType: type },
+        });
+    };
+
+    const handleCallbackFromHistory = (log) => {
+        if (!log?.chat_id) return;
+        const type = log.call_type === "voice" ? "voice" : "video";
+        startCall(log.chat_id, type, {
+            name: log.partner_name,
+            avatar: log.partner_avatar,
+        });
+        navigate(`/call/${log.chat_id}`, {
+            state: { partnerName: log.partner_name, partnerAvatar: log.partner_avatar, callType: type },
+        });
+    };
+
+    const formatCallLogDuration = (sec) => {
+        if (!sec || sec <= 0) return "";
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return m > 0 ? `${m}m ${s}s` : `${s}s`;
     };
 
     const handleAcceptCall = () => {
@@ -151,12 +116,20 @@ export default function HomePage() {
             state: {
                 partnerName: incomingCall.callerName || activeChat?.partner_name,
                 partnerAvatar: incomingCall.callerAvatar || activeChat?.partner_avatar,
+                callType: incomingCall.callType || "video",
             },
         });
     };
 
-    const handleRejectCall = () => {
-        rejectCall();
+    const renderSidebarTick = (chat) => {
+        if (!chat.last_message || Number(chat.last_message_sender_id) !== Number(user?.id)) return null;
+        if (chat.last_message_status === "read") {
+            return <span className="material-symbols-outlined text-[16px] text-read-blue shrink-0" aria-hidden="true">done_all</span>;
+        }
+        if (chat.last_message_status === "delivered") {
+            return <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant shrink-0" aria-hidden="true">done_all</span>;
+        }
+        return <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant shrink-0" aria-hidden="true">check</span>;
     };
 
     return (
@@ -197,9 +170,9 @@ export default function HomePage() {
                                 {user?.avatar ? (
                                     <img src={user.avatar} alt={user.username} className="w-full h-full object-cover rounded-full" />
                                 ) : (
-                                    <span className="font-title text-title-md">{getInitial(user?.username)}</span>
+                                    <span className="font-title text-title-md">{getInitial(user?.display_name || user?.username)}</span>
                                 )}
-                                {(socketConnected || isUserOnline(user?.id)) && (
+                                {socketConnected && user?.show_online_status !== false && (
                                     <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-whatsapp-bright ring-2 ring-light-primary-container" aria-hidden="true" />
                                 )}
                             </button>
@@ -225,9 +198,9 @@ export default function HomePage() {
                             {user?.avatar ? (
                                 <img src={user.avatar} alt={user.username} className="w-full h-full object-cover rounded-full" />
                             ) : (
-                                <span className="font-title text-title-md">{getInitial(user?.username)}</span>
+                                <span className="font-title text-title-md">{getInitial(user?.display_name || user?.username)}</span>
                             )}
-                            {(socketConnected || isUserOnline(user?.id)) && (
+                            {socketConnected && user?.show_online_status !== false && (
                                 <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-whatsapp-bright ring-2 ring-light-surface-container-low" aria-hidden="true" />
                             )}
                         </button>
@@ -241,6 +214,15 @@ export default function HomePage() {
                                 className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-high transition-colors cursor-pointer"
                             >
                                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">chat</span>
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Notification settings"
+                                title="Notification settings"
+                                onClick={() => navigate("/profile?tab=notifications")}
+                                className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-high transition-colors cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">notifications</span>
                             </button>
                             <button
                                 type="button"
@@ -279,11 +261,10 @@ export default function HomePage() {
                             </div>
                         </label>
 
-                        <div className="flex items-center gap-gutter-xs">
+                        <div className="flex items-center gap-gutter-xs flex-wrap">
                             {[
                                 { id: "all", label: "All" },
-                                { id: "unread", label: "Unread" },
-                                { id: "groups", label: "Groups" },
+                                { id: "calls", label: "Calls" },
                             ].map((chip) => (
                                 <button
                                     key={chip.id}
@@ -300,6 +281,38 @@ export default function HomePage() {
                             ))}
                         </div>
                     </div>
+
+                    {/* Missed Call Notification Banner (FR-72) */}
+                    {missedCallNotice && (
+                        <div className="px-gutter-md py-2 bg-light-error-container text-light-on-error-container flex items-center justify-between gap-2 shrink-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">call_missed</span>
+                                <span className="font-label text-label-sm truncate">
+                                    Missed {missedCallNotice.callType === "voice" ? "voice" : "video"} call
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setActiveFilter("calls");
+                                        setMissedCallNotice(null);
+                                    }}
+                                    className="px-2 py-0.5 rounded-full bg-light-error text-light-on-error font-label text-[11px] cursor-pointer"
+                                >
+                                    View
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-label="Dismiss missed call"
+                                    onClick={() => setMissedCallNotice(null)}
+                                    className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:bg-black/10 cursor-pointer"
+                                >
+                                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">close</span>
+                                </button>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Friend Requests */}
                     {requests.length > 0 && (
@@ -345,9 +358,86 @@ export default function HomePage() {
                         </div>
                     )}
 
-                    {/* Chats List */}
-                    <nav aria-label="Chats" className="flex-1 overflow-y-auto pb-20 md:pb-0">
-                        {filteredChats.length === 0 ? (
+                    {/* Chats List OR Call History (FR-75) */}
+                    <nav aria-label={activeFilter === "calls" ? "Call history" : "Chats"} className="flex-1 overflow-y-auto pb-20 md:pb-0">
+                        {activeFilter === "calls" ? (
+                            loadingHistory ? (
+                                <div className="p-gutter-xl flex justify-center">
+                                    <div className="w-7 h-7 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
+                                </div>
+                            ) : callHistory.length === 0 ? (
+                                <div className="p-gutter-xl text-center flex flex-col items-center gap-gutter-sm text-light-on-surface-variant">
+                                    <span className="material-symbols-outlined text-[32px] opacity-60" aria-hidden="true">call</span>
+                                    <p className="font-body text-body-md">No call history yet</p>
+                                </div>
+                            ) : (
+                                <ul className="divide-y divide-light-surface-container">
+                                    {callHistory
+                                        .filter((log) => !search.trim() || log.partner_name?.toLowerCase().includes(search.toLowerCase()))
+                                        .map((log) => {
+                                            const isMissed = log.status === "missed" || log.status === "rejected" || log.status === "cancelled";
+                                            const durStr = formatCallLogDuration(log.duration_seconds);
+                                            return (
+                                                <li key={log.id} className="flex items-center gap-gutter-md px-gutter-md py-gutter-sm hover:bg-light-surface-container-low">
+                                                    <div className="w-11 h-11 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center overflow-hidden shrink-0">
+                                                        {log.partner_avatar ? (
+                                                            <img src={log.partner_avatar} alt={log.partner_name} className="w-full h-full object-cover" />
+                                                        ) : (
+                                                            <span className="font-title text-title-md">{getInitial(log.partner_name)}</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className={`font-title text-title-md truncate ${isMissed && log.direction === "incoming" ? "text-light-error" : "text-light-on-surface"}`}>
+                                                            {log.partner_name}
+                                                        </div>
+                                                        <div className="flex items-center gap-1 font-body text-body-md text-light-on-surface-variant">
+                                                            <span
+                                                                className={`material-symbols-outlined text-[15px] ${isMissed ? "text-light-error" : "text-online"}`}
+                                                                aria-hidden="true"
+                                                            >
+                                                                {isMissed ? "call_missed" : log.direction === "outgoing" ? "call_made" : "call_received"}
+                                                            </span>
+                                                            <span className="truncate">
+                                                                {log.call_type === "voice" ? "Voice" : "Video"} ·{" "}
+                                                                {isMissed
+                                                                    ? log.status === "rejected"
+                                                                        ? "Declined"
+                                                                        : "Missed"
+                                                                    : durStr || "Connected"}
+                                                                {" · "}
+                                                                {formatTime(log.started_at)}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center gap-1 shrink-0">
+                                                        <button
+                                                            type="button"
+                                                            aria-label="Call back"
+                                                            title={`Call back (${log.call_type})`}
+                                                            onClick={() => handleCallbackFromHistory(log)}
+                                                            disabled={callStatus !== "idle"}
+                                                            className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-primary hover:bg-accent-soft transition-colors cursor-pointer disabled:opacity-40"
+                                                        >
+                                                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                                                                {log.call_type === "voice" ? "call" : "videocam"}
+                                                            </span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            aria-label="Delete call log"
+                                                            title="Delete"
+                                                            onClick={() => deleteCallLog(log.id)}
+                                                            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-high transition-colors cursor-pointer"
+                                                        >
+                                                            <span className="material-symbols-outlined text-[17px]" aria-hidden="true">delete_outline</span>
+                                                        </button>
+                                                    </div>
+                                                </li>
+                                            );
+                                        })}
+                                </ul>
+                            )
+                        ) : filteredChats.length === 0 ? (
                             <div className="p-gutter-xl text-center flex flex-col items-center gap-gutter-sm text-light-on-surface-variant">
                                 <span className="material-symbols-outlined text-[32px] opacity-60" aria-hidden="true">chat_bubble_outline</span>
                                 <p className="font-body text-body-md">No conversations yet</p>
@@ -357,11 +447,13 @@ export default function HomePage() {
                                 {filteredChats.map((chat) => {
                                     const isActive = activeChat?.id === chat.id;
                                     const partnerOnline = isUserOnline(chat.partner_id);
+                                    const isTyping = Boolean(typingUsers[chat.id]);
+                                    const unreadCount = Number(chat.unread_count || 0);
                                     return (
                                         <li key={chat.id}>
                                             <button
                                                 type="button"
-                                                onClick={() => handleChatClick(chat)}
+                                                onClick={() => switchChat(chat)}
                                                 aria-current={isActive ? "page" : undefined}
                                                 className={`w-full text-left flex items-center gap-gutter-md px-gutter-md py-gutter-sm transition-colors cursor-pointer ${
                                                     isActive ? "bg-light-surface-container" : "hover:bg-light-surface-container-low"
@@ -390,19 +482,47 @@ export default function HomePage() {
                                                         <span className="font-title text-title-md text-light-on-surface truncate">
                                                             {chat.partner_name}
                                                         </span>
-                                                        {chat.last_message_time && (
-                                                            <span className="font-label text-label-sm text-light-on-surface-variant tabular-nums shrink-0">
-                                                                {formatTime(chat.last_message_time)}
+                                                        <div className="flex items-center gap-1 shrink-0">
+                                                            {chat.is_muted && (
+                                                                <span
+                                                                    title="Muted"
+                                                                    className="material-symbols-outlined text-[15px] text-light-on-surface-variant"
+                                                                    aria-label="Muted"
+                                                                >
+                                                                    notifications_off
+                                                                </span>
+                                                            )}
+                                                            {chat.last_message_time && (
+                                                                <span
+                                                                    className={`font-label text-label-sm tabular-nums ${
+                                                                        unreadCount > 0 ? "text-online" : "text-light-on-surface-variant"
+                                                                    }`}
+                                                                >
+                                                                    {formatTime(chat.last_message_time)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center justify-between gap-gutter-sm mt-0.5">
+                                                        <div className="flex items-center gap-1 min-w-0">
+                                                            {!isTyping && renderSidebarTick(chat)}
+                                                            <p
+                                                                className={`font-body text-body-md truncate ${
+                                                                    isTyping
+                                                                        ? "text-online font-semibold"
+                                                                        : "text-light-on-surface-variant"
+                                                                }`}
+                                                            >
+                                                                {isTyping
+                                                                    ? "typing..."
+                                                                    : chat.last_message || "Tap to start chatting"}
+                                                            </p>
+                                                        </div>
+                                                        {unreadCount > 0 && (
+                                                            <span className="font-label text-label-sm min-w-5 h-5 px-1.5 rounded-full bg-whatsapp-bright text-light-on-surface inline-flex items-center justify-center shrink-0">
+                                                                {unreadCount}
                                                             </span>
                                                         )}
-                                                    </div>
-                                                    <div className="flex items-center gap-1 mt-0.5">
-                                                        {chat.last_message && (
-                                                            <span className="material-symbols-outlined text-[16px] text-read-blue shrink-0" aria-hidden="true">done_all</span>
-                                                        )}
-                                                        <p className="font-body text-body-md text-light-on-surface-variant truncate">
-                                                            {chat.last_message || "Tap to start chatting"}
-                                                        </p>
                                                     </div>
                                                 </div>
                                             </button>
@@ -426,188 +546,12 @@ export default function HomePage() {
 
                 {/* ===== RIGHT PANE: ACTIVE CHAT OR EMPTY WELCOME ===== */}
                 {activeChat ? (
-                    <main className="md:col-span-8 lg:col-span-8 flex flex-col min-h-0 overflow-hidden bg-whatsapp-sand">
-                        {/* Conversation Header */}
-                        <div className="px-gutter-sm md:px-gutter-lg py-gutter-sm bg-light-primary-container text-light-on-primary md:bg-light-surface-container-low md:text-light-on-surface md:border-b md:border-light-outline-variant/50 flex items-center justify-between gap-gutter-sm shadow-sm md:shadow-none shrink-0">
-                            <div className="flex items-center gap-gutter-xs md:gap-gutter-md min-w-0">
-                                <button
-                                    type="button"
-                                    aria-label="Back to chats"
-                                    onClick={handleBackToSidebar}
-                                    className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-light-on-primary/10 shrink-0 cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
-                                </button>
-                                <div className="relative w-9 h-9 md:w-10 md:h-10 rounded-full bg-light-surface-container-lowest md:bg-light-primary-container text-light-primary md:text-light-on-primary flex items-center justify-center shrink-0">
-                                    <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
-                                        {activeChat.partner_avatar ? (
-                                            <img src={activeChat.partner_avatar} alt={activeChat.partner_name} className="w-full h-full object-cover" />
-                                        ) : (
-                                            <span className="font-title text-title-md">{getInitial(activeChat.partner_name)}</span>
-                                        )}
-                                    </div>
-                                    {isUserOnline(activeChat.partner_id) && (
-                                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-whatsapp-bright ring-2 ring-light-primary-container md:ring-light-surface-container-low" aria-hidden="true" />
-                                    )}
-                                </div>
-                                <div className="flex flex-col min-w-0 pl-1 md:pl-0">
-                                    <h1 className="font-title text-title-md md:text-title-lg truncate">{activeChat.partner_name}</h1>
-                                    <span
-                                        className={`font-label text-label-sm ${
-                                            isUserOnline(activeChat.partner_id)
-                                                ? "text-light-on-primary-container md:text-online"
-                                                : "text-light-on-primary/70 md:text-light-on-surface-variant"
-                                        }`}
-                                    >
-                                        {isUserOnline(activeChat.partner_id) ? "online" : "offline"}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                    type="button"
-                                    aria-label="Video call"
-                                    title="Video call"
-                                    onClick={handleStartCall}
-                                    disabled={callStatus !== "idle"}
-                                    className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high transition-colors disabled:opacity-50 cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">videocam</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* WhatsApp Sand Message Area */}
-                        <div className="flex-1 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto">
-                            <div className="flex justify-center my-gutter-xs">
-                                <span className="font-label text-label-sm px-3 py-1 rounded-md bg-light-surface-container-lowest/90 text-light-on-surface-variant shadow-sm uppercase tracking-wide">
-                                    Today
-                                </span>
-                            </div>
-
-                            {loadingMessages ? (
-                                <div className="flex-1 flex items-center justify-center">
-                                    <div className="w-8 h-8 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
-                                </div>
-                            ) : messages.length === 0 ? (
-                                <div className="flex-1 flex items-center justify-center">
-                                    <span className="font-body text-body-md px-4 py-2 rounded-full bg-light-surface-container-lowest/85 text-light-on-surface-variant shadow-sm">
-                                        No messages yet — say hello!
-                                    </span>
-                                </div>
-                            ) : (
-                                messages.map((msg) => {
-                                    const isOwn = msg.sender_id === user?.id;
-                                    return (
-                                        <div
-                                            key={msg.id}
-                                            className={`flex flex-col ${isOwn ? "items-end self-end" : "items-start self-start"} max-w-[85%] md:max-w-lg min-w-0`}
-                                        >
-                                            <div
-                                                onContextMenu={(e) => handleContextMenu(e, msg)}
-                                                className={`px-gutter-md py-gutter-sm rounded-lg shadow-sm flex items-end gap-gutter-sm ${
-                                                    isOwn
-                                                        ? "rounded-tr-none bg-whatsapp-mint text-on-whatsapp-mint"
-                                                        : "rounded-tl-none bg-light-surface-container-lowest text-light-on-surface"
-                                                }`}
-                                            >
-                                                {editingId === msg.id ? (
-                                                    <form onSubmit={handleEditSubmit} className="flex items-center gap-gutter-xs">
-                                                        <input
-                                                            className="px-2 py-1 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-primary focus:outline-none font-body text-body-md"
-                                                            value={editContent}
-                                                            onChange={(e) => setEditContent(e.target.value)}
-                                                            autoFocus
-                                                        />
-                                                        <button
-                                                            type="submit"
-                                                            className="px-2 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
-                                                        >
-                                                            Save
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setEditingId(null)}
-                                                            className="px-2 py-1 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm cursor-pointer"
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                    </form>
-                                                ) : (
-                                                    <p className="font-body text-body-md md:text-body-lg break-words">{msg.content}</p>
-                                                )}
-                                                <span className="inline-flex items-center gap-1 shrink-0">
-                                                    <span className="font-label text-label-sm text-light-on-surface-variant tabular-nums">
-                                                        {formatTime(msg.created_at)}
-                                                    </span>
-                                                    {isOwn && (
-                                                        <span className="material-symbols-outlined text-[15px] text-read-blue" aria-label="Read">
-                                                            done_all
-                                                        </span>
-                                                    )}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    );
-                                })
-                            )}
-                            <div ref={messagesEndRef} />
-                        </div>
-
-                        {/* Bottom Message Composer */}
-                        <form
-                            onSubmit={handleSend}
-                            className="p-gutter-sm md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
-                        >
-                            <div className="flex-1 min-w-0 flex items-center gap-1 px-gutter-sm md:px-gutter-md py-1 md:py-1.5 rounded-full bg-light-surface-container-lowest shadow-sm md:shadow-none md:border md:border-light-outline-variant/40">
-                                <label className="flex-1 min-w-0">
-                                    <span className="sr-only">Type a message</span>
-                                    <input
-                                        ref={inputRef}
-                                        type="text"
-                                        placeholder="Type a message"
-                                        value={input}
-                                        onChange={(e) => setInput(e.target.value)}
-                                        className="w-full py-1 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-body-md"
-                                    />
-                                </label>
-                            </div>
-                            <button
-                                type="submit"
-                                aria-label="Send message"
-                                className="inline-flex items-center justify-center w-11 h-11 md:w-10 md:h-10 rounded-full bg-light-primary text-light-on-primary shadow-md md:shadow-sm hover:bg-light-primary-container transition-colors shrink-0 cursor-pointer"
-                            >
-                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">send</span>
-                            </button>
-                        </form>
-
-                        {/* Context Menu */}
-                        {contextMenu && (
-                            <div
-                                className="fixed z-50 min-w-32 rounded-md bg-light-surface-container-lowest border border-light-outline-variant shadow-lg overflow-hidden py-1"
-                                style={{ top: contextMenu.y, left: contextMenu.x }}
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                <button
-                                    type="button"
-                                    onClick={handleEdit}
-                                    className="w-full text-left px-gutter-md py-gutter-sm font-label text-label-md text-light-on-surface hover:bg-light-surface-container-low flex items-center gap-gutter-sm cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
-                                    <span>Edit</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleDelete}
-                                    className="w-full text-left px-gutter-md py-gutter-sm font-label text-label-md text-light-error hover:bg-light-error-container/40 flex items-center gap-gutter-sm cursor-pointer"
-                                >
-                                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
-                                    <span>Delete</span>
-                                </button>
-                            </div>
-                        )}
-                    </main>
+                    <ChatThread
+                        chat={activeChat}
+                        onBack={() => switchChat(null)}
+                        onStartCall={handleStartCall}
+                        callStatus={callStatus}
+                    />
                 ) : (
                     /* Empty Welcome Pane (Desktop) */
                     <main className="hidden md:flex md:col-span-8 lg:col-span-8 bg-light-surface-container-low flex-col items-center justify-between p-gutter-xl text-center border-b-4 border-whatsapp-bright">
@@ -647,7 +591,9 @@ export default function HomePage() {
             {incomingCall && (
                 <div className="incoming-call-overlay">
                     <div className="incoming-call-card">
-                        <div className="incoming-call-label">Incoming Video Call</div>
+                        <div className="incoming-call-label">
+                            Incoming {incomingCall.callType === "voice" ? "Voice" : "Video"} Call
+                        </div>
 
                         <div className="incoming-call-avatar">
                             {incomingCall.callerAvatar || activeChat?.partner_avatar ? (
@@ -665,13 +611,15 @@ export default function HomePage() {
                         <div className="incoming-call-name">
                             {incomingCall.callerName || activeChat?.partner_name || "Someone"}
                         </div>
-                        <div className="incoming-call-subtitle">wants to video chat with you</div>
+                        <div className="incoming-call-subtitle">
+                            wants to {incomingCall.callType === "voice" ? "voice" : "video"} chat with you
+                        </div>
 
                         <div className="incoming-call-actions">
                             <button
                                 type="button"
                                 className="incoming-action-btn incoming-action-reject"
-                                onClick={handleRejectCall}
+                                onClick={rejectCall}
                                 aria-label="Decline call"
                             >
                                 <span className="material-symbols-outlined text-[24px]" aria-hidden="true">call_end</span>
@@ -682,7 +630,9 @@ export default function HomePage() {
                                 onClick={handleAcceptCall}
                                 aria-label="Accept call"
                             >
-                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">videocam</span>
+                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
+                                    {incomingCall.callType === "voice" ? "call" : "videocam"}
+                                </span>
                             </button>
                         </div>
                     </div>

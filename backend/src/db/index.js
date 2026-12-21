@@ -26,7 +26,7 @@ const connectDB = async () => {
       );
     `;
 
-    // Add refresh_token column if it doesn't exist (migration)
+    // Add refresh_token and profile/privacy columns if they don't exist (migrations)
     await sql`
       DO $$
       BEGIN
@@ -35,6 +35,48 @@ const connectDB = async () => {
           WHERE table_name = 'users' AND column_name = 'refresh_token'
         ) THEN
           ALTER TABLE users ADD COLUMN refresh_token TEXT;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'display_name'
+        ) THEN
+          ALTER TABLE users ADD COLUMN display_name VARCHAR(100);
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'bio'
+        ) THEN
+          ALTER TABLE users ADD COLUMN bio TEXT;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'phone'
+        ) THEN
+          ALTER TABLE users ADD COLUMN phone VARCHAR(30);
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'show_online_status'
+        ) THEN
+          ALTER TABLE users ADD COLUMN show_online_status BOOLEAN DEFAULT TRUE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'show_last_seen'
+        ) THEN
+          ALTER TABLE users ADD COLUMN show_last_seen BOOLEAN DEFAULT TRUE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'last_seen'
+        ) THEN
+          ALTER TABLE users ADD COLUMN last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'notification_preferences'
+        ) THEN
+          ALTER TABLE users ADD COLUMN notification_preferences JSONB DEFAULT '{"new_messages":true,"incoming_calls":true,"missed_calls":true,"group_messages":true,"message_preview":true,"sound":"chime","push_enabled":true}'::jsonb;
         END IF;
       END;
       $$;
@@ -72,6 +114,176 @@ const connectDB = async () => {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
+    `;
+
+    // Migrations for advanced 1-1 messaging features
+    await sql`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'status'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN status VARCHAR(20) DEFAULT 'sent';
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'is_delivered'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN is_delivered BOOLEAN DEFAULT FALSE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'is_edited'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN is_edited BOOLEAN DEFAULT FALSE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'deleted_for'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN deleted_for INTEGER[] DEFAULT '{}';
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'deleted_for_everyone'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN deleted_for_everyone BOOLEAN DEFAULT FALSE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'reply_to_id'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'is_forwarded'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN is_forwarded BOOLEAN DEFAULT FALSE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'is_pinned'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN is_pinned BOOLEAN DEFAULT FALSE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'pinned_by'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN pinned_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'pinned_at'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN pinned_at TIMESTAMP;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'messages' AND column_name = 'message_type'
+        ) THEN
+          ALTER TABLE messages ADD COLUMN message_type VARCHAR(20) DEFAULT 'text';
+        END IF;
+      END;
+      $$;
+    `;
+
+    // ===============================
+    // MESSAGE ATTACHMENTS TABLE
+    // ===============================
+    await sql`
+      CREATE TABLE IF NOT EXISTS message_attachments (
+        id SERIAL PRIMARY KEY,
+        message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        public_id VARCHAR(255),
+        media_type VARCHAR(20) NOT NULL,
+        mime_type VARCHAR(120),
+        file_name VARCHAR(255),
+        file_size BIGINT,
+        duration_seconds REAL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_message_attachments_message_id ON message_attachments(message_id);
+    `;
+
+    // ===============================
+    // CALL LOGS TABLE (VOICE & VIDEO HISTORY)
+    // ===============================
+    await sql`
+      CREATE TABLE IF NOT EXISTS call_logs (
+        id SERIAL PRIMARY KEY,
+        chat_id INTEGER REFERENCES chats(id) ON DELETE CASCADE,
+        caller_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        callee_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        call_type VARCHAR(10) NOT NULL DEFAULT 'video',
+        status VARCHAR(20) NOT NULL DEFAULT 'missed',
+        duration_seconds INTEGER DEFAULT 0,
+        started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        ended_at TIMESTAMP
+      );
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_call_logs_users ON call_logs(caller_id, callee_id, started_at DESC);
+    `;
+
+    // ===============================
+    // MUTED CHATS TABLE
+    // ===============================
+    await sql`
+      CREATE TABLE IF NOT EXISTS muted_chats (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        chat_id INTEGER REFERENCES chats(id) ON DELETE CASCADE,
+        muted_until TIMESTAMP,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(user_id, chat_id)
+      );
+    `;
+
+    // ===============================
+    // WEB PUSH SUBSCRIPTIONS & APP CONFIG
+    // ===============================
+    await sql`
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        endpoint TEXT NOT NULL UNIQUE,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS app_config (
+        key VARCHAR(100) PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `;
+
+    // ===============================
+    // MESSAGE REACTIONS TABLE
+    // ===============================
+    await sql`
+      CREATE TABLE IF NOT EXISTS message_reactions (
+        id SERIAL PRIMARY KEY,
+        message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        emoji VARCHAR(32) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(message_id, user_id)
+      );
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_message_reactions_message_id ON message_reactions(message_id);
     `;
     // ===============================
     // CHAT REQUESTS TABLE

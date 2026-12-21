@@ -1,7 +1,7 @@
 // Keep-alive utility to prevent Render cold starts
 // Pings the server every 14 minutes (before 15-minute timeout)
 
-const BACKEND_URL = process.env.RENDER_EXTERNAL_URL || process.env.BACKEND_URL || 'https://paperchat-backend.onrender.com'
+const BACKEND_URL = process.env.RENDER_EXTERNAL_URL || process.env.BACKEND_URL || 'https://chattly-ytdr.onrender.com'
 
 export const keepAlive = () => {
     if (process.env.NODE_ENV !== 'production') {

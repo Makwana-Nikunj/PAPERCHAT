@@ -102,14 +102,21 @@ export default function AddUserPage() {
                                 <li key={u.id} className="flex items-center gap-gutter-md px-gutter-md py-gutter-sm">
                                     <div className="w-11 h-11 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center overflow-hidden shrink-0">
                                         {u.avatar ? (
-                                            <img src={u.avatar} alt={u.username} className="w-full h-full object-cover" />
+                                            <img src={u.avatar} alt={u.display_name || u.username} className="w-full h-full object-cover" />
                                         ) : (
-                                            <span className="font-title text-title-md">{getInitial(u.username)}</span>
+                                            <span className="font-title text-title-md">{getInitial(u.display_name || u.username)}</span>
                                         )}
                                     </div>
-                                    <span className="flex-1 min-w-0 truncate font-title text-title-md text-light-on-surface">
-                                        {u.username}
-                                    </span>
+                                    <div className="flex-1 min-w-0 flex flex-col">
+                                        <span className="truncate font-title text-title-md text-light-on-surface">
+                                            {u.display_name || u.username}
+                                        </span>
+                                        {u.display_name && (
+                                            <span className="truncate font-mono text-mono-sm text-light-on-surface-variant">
+                                                @{u.username}
+                                            </span>
+                                        )}
+                                    </div>
                                     {sentIds.has(u.id) ? (
                                         <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-accent-soft text-light-primary font-label text-label-md shrink-0">
                                             <span className="material-symbols-outlined text-[15px]" aria-hidden="true">check</span>

@@ -3,6 +3,8 @@ import { lazy, Suspense } from "react";
 import { useAuth } from "./context/AuthContext";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
+import CallPiPOverlay from "./components/CallPiPOverlay";
+import NotificationToasts from "./components/NotificationToasts";
 
 // Code splitting — lazy-load heavy pages
 const HomePage = lazy(() => import("./pages/HomePage"));
@@ -42,6 +44,9 @@ function PublicRoute({ children }) {
 
 function App() {
   return (
+    <>
+    <CallPiPOverlay />
+    <NotificationToasts />
     <Suspense fallback={<LoadingScreen label="Loading page..." />}>
       <Routes>
         <Route
@@ -103,6 +108,7 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
+    </>
   );
 }
 

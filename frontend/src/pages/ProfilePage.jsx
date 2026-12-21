@@ -1,17 +1,33 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
+import { useNotifications } from "../context/NotificationContext";
+import { NOTIFICATION_SOUNDS, playNotificationSound } from "../utils/notificationSound";
 import { api } from "../services/api";
 
 export default function ProfilePage() {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { user, updateUser } = useAuth();
     const { socketConnected, isUserOnline } = useChat();
-    const isOnline = socketConnected || isUserOnline(user?.id);
+    const {
+        preferences,
+        pushSupported,
+        pushPermission,
+        pushSubscribed,
+        updatePreferences,
+        enablePushNotifications,
+        disablePushNotifications,
+    } = useNotifications();
 
-    const [editMode, setEditMode] = useState(null);
+    const [editMode, setEditMode] = useState(() => searchParams.get("tab") || null);
+    const [displayName, setDisplayName] = useState(user?.display_name || "");
+    const [bio, setBio] = useState(user?.bio || "");
+    const [phone, setPhone] = useState(user?.phone || "");
     const [newUsername, setNewUsername] = useState(user?.username || "");
+    const [showOnlineStatus, setShowOnlineStatus] = useState(user?.show_online_status !== false);
+    const [showLastSeen, setShowLastSeen] = useState(user?.show_last_seen !== false);
     const [currentPassword, setCurrentPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [avatarFile, setAvatarFile] = useState(null);
@@ -20,7 +36,40 @@ export default function ProfilePage() {
     const [success, setSuccess] = useState("");
     const [loading, setLoading] = useState(false);
 
+    useEffect(() => {
+        if (user) {
+            setDisplayName(user.display_name || "");
+            setBio(user.bio || "");
+            setPhone(user.phone || "");
+            setNewUsername(user.username || "");
+            setShowOnlineStatus(user.show_online_status !== false);
+            setShowLastSeen(user.show_last_seen !== false);
+        }
+    }, [user]);
+
+    const isConnected = socketConnected || isUserOnline(user?.id);
     const getInitial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
+
+    const handleSavePersonalInfo = async (e) => {
+        e.preventDefault();
+        setError("");
+        setSuccess("");
+        setLoading(true);
+        try {
+            const res = await api.patch("/users/profile", {
+                display_name: displayName,
+                bio,
+                phone,
+            });
+            updateUser(res.data);
+            setSuccess("Personal information updated!");
+            setEditMode(null);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+    };
 
     const handleChangeUsername = async (e) => {
         e.preventDefault();
@@ -33,6 +82,51 @@ export default function ProfilePage() {
             setSuccess("Username updated!");
             setEditMode(null);
         } catch (err) {
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleChangeAvatar = async (e) => {
+        e.preventDefault();
+        if (!avatarFile) return;
+        setError("");
+        setSuccess("");
+        setLoading(true);
+        try {
+            const formData = new FormData();
+            formData.append("avatar", avatarFile);
+            const res = await api.patch("/users/change-avatar", formData);
+            updateUser(res.data);
+            setSuccess("Profile picture updated!");
+            setEditMode(null);
+            setAvatarFile(null);
+            setAvatarPreview(null);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handlePrivacyToggle = async (field, value) => {
+        setError("");
+        setSuccess("");
+        const prevOnline = showOnlineStatus;
+        const prevLastSeen = showLastSeen;
+
+        if (field === "show_online_status") setShowOnlineStatus(value);
+        if (field === "show_last_seen") setShowLastSeen(value);
+
+        setLoading(true);
+        try {
+            const res = await api.patch("/users/privacy", { [field]: value });
+            updateUser(res.data);
+            setSuccess("Privacy settings updated!");
+        } catch (err) {
+            setShowOnlineStatus(prevOnline);
+            setShowLastSeen(prevLastSeen);
             setError(err.message);
         } finally {
             setLoading(false);
@@ -57,28 +151,6 @@ export default function ProfilePage() {
         }
     };
 
-    const handleChangeAvatar = async (e) => {
-        e.preventDefault();
-        if (!avatarFile) return;
-        setError("");
-        setSuccess("");
-        setLoading(true);
-        try {
-            const formData = new FormData();
-            formData.append("avatar", avatarFile);
-            const res = await api.patch("/users/change-avatar", formData);
-            updateUser(res.data);
-            setSuccess("Avatar updated!");
-            setEditMode(null);
-            setAvatarFile(null);
-            setAvatarPreview(null);
-        } catch (err) {
-            setError(err.message);
-        } finally {
-            setLoading(false);
-        }
-    };
-
     const handleAvatarSelect = (e) => {
         const file = e.target.files[0];
         if (file) {
@@ -86,6 +158,21 @@ export default function ProfilePage() {
             setAvatarPreview(URL.createObjectURL(file));
         }
     };
+
+    const statusBadge = !isConnected
+        ? { text: "Offline", cls: "bg-light-surface-container text-light-on-surface-variant" }
+        : showOnlineStatus
+          ? { text: "Online", cls: "bg-online-soft text-online" }
+          : { text: "Hidden", cls: "bg-light-surface-container text-light-on-surface-variant" };
+
+    const tabs = [
+        { id: "info", label: "Info" },
+        { id: "username", label: "Username" },
+        { id: "avatar", label: "Avatar" },
+        { id: "privacy", label: "Privacy" },
+        { id: "notifications", label: "Alerts" },
+        { id: "password", label: "Password" },
+    ];
 
     return (
         <div className="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col overflow-y-auto">
@@ -102,20 +189,14 @@ export default function ProfilePage() {
                     </button>
                     <h1 className="font-headline text-headline-md">Profile</h1>
                 </div>
-                <span
-                    className={`font-label text-label-sm px-2.5 py-0.5 md:py-1 rounded-full ${
-                        isOnline
-                            ? "bg-online-soft text-online"
-                            : "bg-light-surface-container text-light-on-surface-variant"
-                    }`}
-                >
-                    {isOnline ? "Online" : "Offline"}
+                <span className={`font-label text-label-sm px-2.5 py-0.5 md:py-1 rounded-full ${statusBadge.cls}`}>
+                    {statusBadge.text}
                 </span>
             </header>
 
             {/* Main Profile Area */}
             <main className="flex-1 bg-light-surface flex flex-col items-center md:justify-center p-page-margin md:p-gutter-xl pt-gutter-lg gap-gutter-lg">
-                <div className="w-full max-w-md flex flex-col gap-gutter-lg">
+                <div className="w-full max-w-lg flex flex-col gap-gutter-lg">
                     {error && (
                         <div className="px-gutter-md py-gutter-sm rounded-md bg-light-error-container text-light-on-error-container font-body text-body-md flex items-center gap-gutter-sm">
                             <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">error</span>
@@ -133,15 +214,15 @@ export default function ProfilePage() {
                     <section className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-lg md:p-gutter-xl flex flex-col items-center gap-gutter-md text-center">
                         <button
                             type="button"
-                            aria-label="Edit avatar"
+                            aria-label="Upload profile picture"
                             onClick={() => { setEditMode("avatar"); setError(""); setSuccess(""); }}
                             className="relative inline-flex items-center justify-center w-24 h-24 rounded-full bg-light-primary-container text-light-on-primary hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-opacity cursor-pointer"
                         >
                             {user?.avatar ? (
-                                <img src={user.avatar} alt={user.username} className="w-full h-full object-cover rounded-full" />
+                                <img src={user.avatar} alt={user.display_name || user.username} className="w-full h-full object-cover rounded-full" />
                             ) : (
                                 <span className="font-display text-display-lg-mobile md:text-display-lg">
-                                    {getInitial(user?.username)}
+                                    {getInitial(user?.display_name || user?.username)}
                                 </span>
                             )}
                             <span
@@ -153,14 +234,38 @@ export default function ProfilePage() {
                         </button>
 
                         <div className="flex flex-col gap-gutter-xs">
-                            <h2 className="font-headline text-headline-md text-light-on-surface">{user?.username}</h2>
-                            <p className="font-mono text-mono-sm text-light-on-surface-variant">{user?.email}</p>
+                            <h2 className="font-headline text-headline-md text-light-on-surface">
+                                {user?.display_name || user?.username}
+                            </h2>
+                            <p className="font-mono text-mono-sm text-light-on-surface-variant">
+                                @{user?.username} · {user?.email}
+                            </p>
+                            {user?.bio && (
+                                <p className="font-body text-body-md text-light-on-surface mt-1 max-w-sm">
+                                    {user.bio}
+                                </p>
+                            )}
+                            {user?.phone && (
+                                <p className="font-mono text-mono-sm text-light-on-surface-variant flex items-center justify-center gap-1 mt-0.5">
+                                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">call</span>
+                                    <span>{user.phone}</span>
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-center gap-gutter-xs text-label-sm font-label">
+                            <span className={`px-2.5 py-1 rounded-full ${showOnlineStatus ? "bg-accent-soft text-light-primary" : "bg-light-surface-container text-light-on-surface-variant"}`}>
+                                Online status: {showOnlineStatus ? "Visible" : "Hidden"}
+                            </span>
+                            <span className={`px-2.5 py-1 rounded-full ${showLastSeen ? "bg-accent-soft text-light-primary" : "bg-light-surface-container text-light-on-surface-variant"}`}>
+                                Last seen: {showLastSeen ? "Visible" : "Hidden"}
+                            </span>
                         </div>
 
                         <button
                             type="button"
                             onClick={() => {
-                                setEditMode(editMode ? null : "username");
+                                setEditMode(editMode ? null : "info");
                                 setError("");
                                 setSuccess("");
                             }}
@@ -180,13 +285,9 @@ export default function ProfilePage() {
                             <div
                                 role="tablist"
                                 aria-label="Profile settings sections"
-                                className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm"
+                                className="flex flex-wrap items-center justify-between gap-gutter-xs p-gutter-xs rounded-lg md:rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm"
                             >
-                                {[
-                                    { id: "username", label: "Username" },
-                                    { id: "avatar", label: "Avatar" },
-                                    { id: "password", label: "Password" },
-                                ].map((tab) => {
+                                {tabs.map((tab) => {
                                     const isSelected = editMode === tab.id;
                                     return (
                                         <button
@@ -195,19 +296,68 @@ export default function ProfilePage() {
                                             role="tab"
                                             aria-selected={isSelected}
                                             onClick={() => { setEditMode(tab.id); setError(""); setSuccess(""); }}
-                                            className={`min-w-0 px-gutter-sm py-gutter-sm rounded-full transition-colors cursor-pointer ${
+                                            className={`flex-1 min-w-fit px-gutter-sm py-gutter-sm rounded-full transition-colors cursor-pointer ${
                                                 isSelected
                                                     ? "bg-light-primary text-light-on-primary"
                                                     : "text-light-on-surface-variant hover:bg-light-surface-container-low"
                                             }`}
                                         >
-                                            <span className="font-label text-label-md md:text-label-lg">{tab.label}</span>
+                                            <span className="font-label text-label-md">{tab.label}</span>
                                         </button>
                                     );
                                 })}
                             </div>
 
                             <div className="p-gutter-md md:p-gutter-lg rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-md">
+                                {editMode === "info" && (
+                                    <form onSubmit={handleSavePersonalInfo} className="flex flex-col gap-gutter-md">
+                                        <label className="flex flex-col gap-gutter-xs w-full">
+                                            <span className="font-label text-label-md text-light-on-surface-variant">Display Name</span>
+                                            <input
+                                                type="text"
+                                                placeholder="Enter your display name"
+                                                maxLength={100}
+                                                value={displayName}
+                                                onChange={(e) => setDisplayName(e.target.value)}
+                                                className="w-full px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low text-light-on-surface placeholder:text-light-on-surface-variant/60 border border-light-outline-variant focus:border-light-primary focus:bg-light-surface-container-lowest focus:ring-2 focus:ring-light-primary/20 focus:outline-none font-body text-body-md transition-colors"
+                                            />
+                                        </label>
+
+                                        <label className="flex flex-col gap-gutter-xs w-full">
+                                            <span className="font-label text-label-md text-light-on-surface-variant">About / Bio</span>
+                                            <textarea
+                                                rows={3}
+                                                maxLength={300}
+                                                placeholder="Tell people a bit about yourself..."
+                                                value={bio}
+                                                onChange={(e) => setBio(e.target.value)}
+                                                className="w-full px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low text-light-on-surface placeholder:text-light-on-surface-variant/60 border border-light-outline-variant focus:border-light-primary focus:bg-light-surface-container-lowest focus:ring-2 focus:ring-light-primary/20 focus:outline-none font-body text-body-md transition-colors resize-none"
+                                            />
+                                        </label>
+
+                                        <label className="flex flex-col gap-gutter-xs w-full">
+                                            <span className="font-label text-label-md text-light-on-surface-variant">Phone Number</span>
+                                            <input
+                                                type="tel"
+                                                maxLength={30}
+                                                placeholder="+91 98765 43210"
+                                                value={phone}
+                                                onChange={(e) => setPhone(e.target.value)}
+                                                className="w-full px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low text-light-on-surface placeholder:text-light-on-surface-variant/60 border border-light-outline-variant focus:border-light-primary focus:bg-light-surface-container-lowest focus:ring-2 focus:ring-light-primary/20 focus:outline-none font-body text-body-md transition-colors"
+                                            />
+                                        </label>
+
+                                        <button
+                                            type="submit"
+                                            disabled={loading}
+                                            className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-10 rounded-full bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container transition-colors disabled:opacity-60 cursor-pointer"
+                                        >
+                                            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">check</span>
+                                            <span className="font-label text-label-lg">{loading ? "Saving..." : "Save Personal Info"}</span>
+                                        </button>
+                                    </form>
+                                )}
+
                                 {editMode === "username" && (
                                     <form onSubmit={handleChangeUsername} className="flex flex-col gap-gutter-md">
                                         <label className="flex flex-col gap-gutter-xs w-full">
@@ -242,7 +392,7 @@ export default function ProfilePage() {
                                                 ) : user?.avatar ? (
                                                     <img src={user.avatar} alt={user.username} className="w-full h-full object-cover" />
                                                 ) : (
-                                                    <span className="font-display text-headline-md">{getInitial(user?.username)}</span>
+                                                    <span className="font-display text-headline-md">{getInitial(user?.display_name || user?.username)}</span>
                                                 )}
                                             </div>
                                             <label className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-high font-label text-label-md cursor-pointer transition-colors">
@@ -258,9 +408,201 @@ export default function ProfilePage() {
                                             className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-10 rounded-full bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container transition-colors disabled:opacity-50 cursor-pointer"
                                         >
                                             <span className="material-symbols-outlined text-[18px]" aria-hidden="true">check</span>
-                                            <span className="font-label text-label-lg">{loading ? "Uploading..." : "Save Avatar"}</span>
+                                            <span className="font-label text-label-lg">{loading ? "Uploading..." : "Save Profile Picture"}</span>
                                         </button>
                                     </form>
+                                )}
+
+                                {editMode === "privacy" && (
+                                    <div className="flex flex-col gap-gutter-md">
+                                        <div className="flex items-center justify-between gap-gutter-md py-gutter-xs">
+                                            <div className="flex flex-col">
+                                                <span className="font-title text-title-md text-light-on-surface">Online / Offline Visibility</span>
+                                                <span className="font-body text-body-md text-light-on-surface-variant">
+                                                    Allow contacts to see when you are online
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={showOnlineStatus}
+                                                disabled={loading}
+                                                onClick={() => handlePrivacyToggle("show_online_status", !showOnlineStatus)}
+                                                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                                                    showOnlineStatus ? "bg-light-primary" : "bg-light-outline-variant"
+                                                }`}
+                                            >
+                                                <span
+                                                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                                        showOnlineStatus ? "translate-x-6" : "translate-x-1"
+                                                    }`}
+                                                />
+                                            </button>
+                                        </div>
+
+                                        <div className="border-t border-light-outline-variant/40 pt-gutter-md flex items-center justify-between gap-gutter-md">
+                                            <div className="flex flex-col">
+                                                <span className="font-title text-title-md text-light-on-surface">Last-Seen Visibility</span>
+                                                <span className="font-body text-body-md text-light-on-surface-variant">
+                                                    Allow contacts to see your last seen time when offline
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={showLastSeen}
+                                                disabled={loading}
+                                                onClick={() => handlePrivacyToggle("show_last_seen", !showLastSeen)}
+                                                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                                                    showLastSeen ? "bg-light-primary" : "bg-light-outline-variant"
+                                                }`}
+                                            >
+                                                <span
+                                                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                                        showLastSeen ? "translate-x-6" : "translate-x-1"
+                                                    }`}
+                                                />
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {editMode === "notifications" && (
+                                    <div className="flex flex-col gap-gutter-md">
+                                        {/* Web Push when app is closed (FR-120) */}
+                                        <div className="flex items-center justify-between gap-gutter-md py-gutter-xs">
+                                            <div className="flex flex-col">
+                                                <span className="font-title text-title-md text-light-on-surface">
+                                                    Background Push Notifications
+                                                </span>
+                                                <span className="font-body text-body-md text-light-on-surface-variant">
+                                                    {pushSupported
+                                                        ? pushSubscribed
+                                                            ? "Active even when Chattly is closed"
+                                                            : `Permission: ${pushPermission}`
+                                                        : "Not supported in this browser"}
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={Boolean(preferences.push_enabled && pushSubscribed)}
+                                                disabled={!pushSupported || loading}
+                                                onClick={async () => {
+                                                    setError("");
+                                                    setSuccess("");
+                                                    setLoading(true);
+                                                    try {
+                                                        if (preferences.push_enabled && pushSubscribed) {
+                                                            await disablePushNotifications();
+                                                            setSuccess("Push notifications disabled");
+                                                        } else {
+                                                            await enablePushNotifications();
+                                                            setSuccess("Push notifications enabled!");
+                                                        }
+                                                    } catch (err) {
+                                                        setError(err.message);
+                                                    } finally {
+                                                        setLoading(false);
+                                                    }
+                                                }}
+                                                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                                                    preferences.push_enabled && pushSubscribed
+                                                        ? "bg-light-primary"
+                                                        : "bg-light-outline-variant"
+                                                }`}
+                                            >
+                                                <span
+                                                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                                        preferences.push_enabled && pushSubscribed
+                                                            ? "translate-x-6"
+                                                            : "translate-x-1"
+                                                    }`}
+                                                />
+                                            </button>
+                                        </div>
+
+                                        {/* Customize notification sound (FR-118) */}
+                                        <div className="border-t border-light-outline-variant/40 pt-gutter-md flex flex-col gap-gutter-xs">
+                                            <span className="font-label text-label-md text-light-on-surface-variant">
+                                                Notification Sound
+                                            </span>
+                                            <div className="flex items-center gap-gutter-sm">
+                                                <select
+                                                    value={preferences.sound || "chime"}
+                                                    onChange={async (e) => {
+                                                        const sound = e.target.value;
+                                                        playNotificationSound(sound);
+                                                        try {
+                                                            await updatePreferences({ sound });
+                                                            setSuccess("Notification sound updated!");
+                                                        } catch (err) {
+                                                            setError(err.message);
+                                                        }
+                                                    }}
+                                                    className="flex-1 px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant focus:border-light-primary focus:outline-none font-body text-body-md"
+                                                >
+                                                    {NOTIFICATION_SOUNDS.map((s) => (
+                                                        <option key={s.id} value={s.id}>
+                                                            {s.label}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => playNotificationSound(preferences.sound)}
+                                                    className="inline-flex items-center gap-1 px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface font-label text-label-md hover:bg-light-surface-container-high cursor-pointer shrink-0"
+                                                >
+                                                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">volume_up</span>
+                                                    <span>Test</span>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {/* Enable / disable notification types (FR-112..FR-116, FR-119) */}
+                                        <div className="border-t border-light-outline-variant/40 pt-gutter-md flex flex-col gap-gutter-sm">
+                                            {[
+                                                { key: "new_messages", title: "New Messages", desc: "Notify on new 1-on-1 messages" },
+                                                { key: "incoming_calls", title: "Incoming Calls", desc: "Ring & notify for voice/video calls" },
+                                                { key: "missed_calls", title: "Missed Calls", desc: "Notify when a call goes unanswered" },
+                                                { key: "group_messages", title: "Group Messages", desc: "Notify on group chat activity" },
+                                                { key: "message_preview", title: "Message Preview", desc: "Show message text inside notifications" },
+                                            ].map((item) => {
+                                                const checked = preferences[item.key] !== false;
+                                                return (
+                                                    <div key={item.key} className="flex items-center justify-between gap-gutter-md py-1">
+                                                        <div className="flex flex-col">
+                                                            <span className="font-title text-title-md text-light-on-surface">{item.title}</span>
+                                                            <span className="font-body text-body-md text-light-on-surface-variant">{item.desc}</span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            role="switch"
+                                                            aria-checked={checked}
+                                                            onClick={async () => {
+                                                                setError("");
+                                                                setSuccess("");
+                                                                try {
+                                                                    await updatePreferences({ [item.key]: !checked });
+                                                                } catch (err) {
+                                                                    setError(err.message);
+                                                                }
+                                                            }}
+                                                            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                                                checked ? "bg-light-primary" : "bg-light-outline-variant"
+                                                            }`}
+                                                        >
+                                                            <span
+                                                                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                                                    checked ? "translate-x-6" : "translate-x-1"
+                                                                }`}
+                                                            />
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
                                 )}
 
                                 {editMode === "password" && (
