@@ -9,7 +9,7 @@ export default function ChatPage() {
     const { chatId } = useParams();
     const location = useLocation();
     const { user } = useAuth();
-    const { chats, messages, loadingMessages, sendMessage, editMessage, deleteMessage, loadMessages } = useChat();
+    const { chats, messages, loadingMessages, sendMessage, editMessage, deleteMessage, loadMessages, isUserOnline } = useChat();
     const { incomingCall, setIncomingCall, startCall, acceptCall, rejectCall, callStatus } = useVideoCall();
 
     const [input, setInput] = useState("");
@@ -19,10 +19,10 @@ export default function ChatPage() {
     const messagesEndRef = useRef(null);
     const inputRef = useRef(null);
 
-    // Look up chat from context (works even after navigation from VideoCallPage)
-    const chat = chats.find(c => c.id === parseInt(chatId)) || location.state?.chat;
+    const chat = chats.find((c) => c.id === parseInt(chatId)) || location.state?.chat;
     const partnerName = chat?.partner_name || "Friend";
     const partnerAvatar = chat?.partner_avatar;
+    const partnerOnline = isUserOnline(chat?.partner_id);
 
     const getInitial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
 
@@ -40,12 +40,13 @@ export default function ChatPage() {
         return () => window.removeEventListener("click", handleClick);
     }, []);
 
-    // Enrich incoming call with partner name from any chat
     useEffect(() => {
         if (incomingCall && !incomingCall.callerName) {
-            const incomingChat = chats.find(c => String(c.id) === String(incomingCall.chatId));
+            const incomingChat = chats.find((c) => String(c.id) === String(incomingCall.chatId));
             if (incomingChat) {
-                setIncomingCall(prev => prev ? { ...prev, callerName: incomingChat.partner_name, callerAvatar: incomingChat.partner_avatar } : prev);
+                setIncomingCall((prev) =>
+                    prev ? { ...prev, callerName: incomingChat.partner_name, callerAvatar: incomingChat.partner_avatar } : prev
+                );
             }
         }
     }, [incomingCall, chats, setIncomingCall]);
@@ -88,14 +89,17 @@ export default function ChatPage() {
     const handleStartCall = () => {
         startCall(parseInt(chatId));
         navigate(`/call/${chatId}`, {
-            state: { partnerName, partnerAvatar }
+            state: { partnerName, partnerAvatar },
         });
     };
 
     const handleAcceptCall = () => {
         acceptCall();
         navigate(`/call/${incomingCall.chatId}`, {
-            state: { partnerName: incomingCall.callerName || partnerName, partnerAvatar: incomingCall.callerAvatar || partnerAvatar }
+            state: {
+                partnerName: incomingCall.callerName || partnerName,
+                partnerAvatar: incomingCall.callerAvatar || partnerAvatar,
+            },
         });
     };
 
@@ -106,7 +110,6 @@ export default function ChatPage() {
     const parseUTC = (dateStr) => {
         if (!dateStr) return new Date();
         const s = String(dateStr);
-        // If no timezone info, treat as UTC
         if (!s.endsWith("Z") && !s.includes("+") && !/\d{2}:\d{2}$/.test(s.slice(-6))) {
             return new Date(s + "Z");
         }
@@ -118,162 +121,184 @@ export default function ChatPage() {
         return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     };
 
-    const formatDateSeparator = (dateStr) => {
-        const date = parseUTC(dateStr);
-        const today = new Date();
-        const yesterday = new Date(today);
-        yesterday.setDate(yesterday.getDate() - 1);
-        if (date.toDateString() === today.toDateString()) return "Today";
-        if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
-        return date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-    };
-
-    const getDateFromMsg = (msg) => new Date(msg.created_at).toDateString();
-    let lastDate = null;
-
     return (
-        <div style={{ height: "100%", display: "flex", flexDirection: "column", position: "relative" }}>
-            {/* Header */}
-            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", background: "var(--color-paper-white)", borderBottom: "2px solid var(--color-ink)", flexShrink: 0, position: "relative", zIndex: 10 }}>
-                {/* Washi tape at bottom */}
-                <div className="washi-tape-green washi-tape" style={{ position: "absolute", bottom: -12, left: 0, right: 0, height: 12, borderRadius: 0, opacity: 0.45 }} />
-
-                <button
-                    className="paper-btn paper-btn-small"
-                    style={{ padding: "6px 12px", fontSize: 16 }}
-                    onClick={() => navigate("/home")}
-                >
-                    &larr;
-                </button>
-                <div className="paper-avatar" style={{ width: 36, height: 36, fontSize: 15, position: "relative" }}>
-                    {partnerAvatar ? (
-                        <img src={partnerAvatar} alt={partnerName} />
-                    ) : (
-                        <span>{getInitial(partnerName)}</span>
-                    )}
-                    <div style={{ position: "absolute", bottom: -1, right: -1, width: 10, height: 10, borderRadius: "50%", background: "var(--color-crayon-green)", border: "2px solid var(--color-paper-white)" }} />
-                </div>
-                <div style={{ flex: 1 }}>
-                    <div style={{ fontFamily: "var(--font-brand)", fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{partnerName}</div>
-                    <div style={{ fontFamily: "var(--font-note)", fontSize: 11, color: "var(--color-pencil)" }}>online now</div>
-                </div>
-
-                {/* Video call button */}
-                <button
-                    className="chat-call-btn"
-                    onClick={handleStartCall}
-                    title="Video call"
-                    disabled={callStatus !== "idle"}
-                >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <polygon points="23 7 16 12 23 17 23 7" />
-                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                    </svg>
-                </button>
-            </div>
-
-            {/* Messages area — notebook lines */}
-            <div className="notebook-lines notebook-margin" style={{ flex: 1, overflowY: "auto", padding: "20px 16px", position: "relative", zIndex: 5 }}>
-                <div style={{ maxWidth: 700, width: "100%", margin: "0 auto", display: "flex", flexDirection: "column", gap: 10 }}>
-                    {loadingMessages ? (
-                        <div style={{ display: "flex", justifyContent: "center", alignItems: "center", padding: "60px 0" }}>
-                            <div className="pencil-loading" />
+        <div className="h-screen w-full bg-whatsapp-sand text-light-on-surface font-body antialiased flex flex-col overflow-hidden">
+            {/* Conversation Header */}
+            <header className="w-full bg-light-primary-container text-light-on-primary px-gutter-sm md:px-gutter-lg py-gutter-sm flex items-center justify-between gap-gutter-xs shadow-sm shrink-0">
+                <div className="flex items-center gap-gutter-xs md:gap-gutter-md min-w-0">
+                    <button
+                        type="button"
+                        aria-label="Back to chats"
+                        onClick={() => navigate("/home")}
+                        className="inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-light-on-primary/10 shrink-0 cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+                    </button>
+                    <div className="relative w-9 h-9 md:w-10 md:h-10 rounded-full bg-light-surface-container-lowest text-light-primary flex items-center justify-center shrink-0">
+                        <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                            {partnerAvatar ? (
+                                <img src={partnerAvatar} alt={partnerName} className="w-full h-full object-cover" />
+                            ) : (
+                                <span className="font-title text-title-md">{getInitial(partnerName)}</span>
+                            )}
                         </div>
-                    ) : messages.length === 0 ? (
-                        <div style={{ textAlign: "center", padding: "60px 20px", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
-                            <p style={{ fontFamily: "var(--font-label)", fontSize: 16, color: "var(--color-pencil)" }}>
-                                No notes yet — say hello!
-                            </p>
-                        </div>
-                    ) : (
-                        messages.map((msg) => {
-                            const msgDate = getDateFromMsg(msg);
-                            const showDateSep = msgDate !== lastDate;
-                            lastDate = msgDate;
-                            const isOwn = msg.sender_id === user?.id;
+                        {partnerOnline && (
+                            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-whatsapp-bright ring-2 ring-light-primary-container" aria-hidden="true" />
+                        )}
+                    </div>
+                    <div className="flex flex-col min-w-0 pl-1">
+                        <h1 className="font-title text-title-md md:text-title-lg truncate">{partnerName}</h1>
+                        <span className={`font-label text-label-sm ${partnerOnline ? "text-light-on-primary-container" : "text-light-on-primary/70"}`}>
+                            {partnerOnline ? "online" : "offline"}
+                        </span>
+                    </div>
+                </div>
 
-                            return (
-                                <div key={msg.id}>
-                                    {showDateSep && (
-                                        <div className="date-separator">
-                                            <span>{formatDateSeparator(msg.created_at)}</span>
-                                        </div>
+                <div className="flex items-center gap-1 shrink-0">
+                    <button
+                        type="button"
+                        aria-label="Video call"
+                        onClick={handleStartCall}
+                        disabled={callStatus !== "idle"}
+                        className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">videocam</span>
+                    </button>
+                </div>
+            </header>
+
+            {/* Messages */}
+            <main className="flex-1 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto">
+                <div className="flex justify-center my-gutter-xs">
+                    <span className="font-label text-label-sm px-3 py-1 rounded-md bg-light-surface-container-lowest/90 text-light-on-surface-variant shadow-sm uppercase tracking-wide">
+                        Today
+                    </span>
+                </div>
+
+                {loadingMessages ? (
+                    <div className="flex-1 flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
+                    </div>
+                ) : messages.length === 0 ? (
+                    <div className="flex-1 flex items-center justify-center">
+                        <span className="font-body text-body-md px-4 py-2 rounded-full bg-light-surface-container-lowest/85 text-light-on-surface-variant shadow-sm">
+                            No messages yet — say hello!
+                        </span>
+                    </div>
+                ) : (
+                    messages.map((msg) => {
+                        const isOwn = msg.sender_id === user?.id;
+                        return (
+                            <div
+                                key={msg.id}
+                                className={`flex flex-col ${isOwn ? "items-end self-end" : "items-start self-start"} max-w-[85%] md:max-w-lg min-w-0`}
+                            >
+                                <div
+                                    onContextMenu={(e) => handleContextMenu(e, msg)}
+                                    className={`px-gutter-md py-gutter-sm rounded-lg shadow-sm flex items-end gap-gutter-sm ${
+                                        isOwn
+                                            ? "rounded-tr-none bg-whatsapp-mint text-on-whatsapp-mint"
+                                            : "rounded-tl-none bg-light-surface-container-lowest text-light-on-surface"
+                                    }`}
+                                >
+                                    {editingId === msg.id ? (
+                                        <form onSubmit={handleEditSubmit} className="flex items-center gap-gutter-xs">
+                                            <input
+                                                className="px-2 py-1 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-primary focus:outline-none font-body text-body-md"
+                                                value={editContent}
+                                                onChange={(e) => setEditContent(e.target.value)}
+                                                autoFocus
+                                            />
+                                            <button type="submit" className="px-2 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer">
+                                                Save
+                                            </button>
+                                            <button type="button" onClick={() => setEditingId(null)} className="px-2 py-1 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm cursor-pointer">
+                                                Cancel
+                                            </button>
+                                        </form>
+                                    ) : (
+                                        <p className="font-body text-body-md md:text-body-lg break-words">{msg.content}</p>
                                     )}
-                                    <div style={{ display: "flex", justifyContent: isOwn ? "flex-end" : "flex-start", paddingBottom: 2 }}>
-                                        <div
-                                            className={isOwn ? "bubble-sent" : "bubble-received"}
-                                            style={{ padding: "10px 14px" }}
-                                            onContextMenu={(e) => handleContextMenu(e, msg)}
-                                        >
-                                            {editingId === msg.id ? (
-                                                <form onSubmit={handleEditSubmit} style={{ display: "flex", gap: 4 }}>
-                                                    <input
-                                                        className="paper-input"
-                                                        style={{ padding: "4px 10px", fontSize: 14, borderRadius: 8 }}
-                                                        value={editContent}
-                                                        onChange={(e) => setEditContent(e.target.value)}
-                                                        autoFocus
-                                                    />
-                                                    <button className="paper-btn paper-btn-success paper-btn-small" type="submit" style={{ padding: "4px 10px" }}>ok</button>
-                                                    <button className="paper-btn paper-btn-small" type="button" onClick={() => setEditingId(null)} style={{ padding: "4px 10px" }}>x</button>
-                                                </form>
-                                            ) : (
-                                                <div style={{ fontFamily: "var(--font-body)", fontSize: 15 }}>{msg.content}</div>
-                                            )}
-                                            <div style={{ fontFamily: "var(--font-label)", fontSize: 10, color: "var(--color-pencil)", marginTop: 4, opacity: 0.7 }}>
-                                                {formatTime(msg.created_at)}
-                                            </div>
-                                        </div>
-                                    </div>
+                                    <span className="inline-flex items-center gap-1 shrink-0">
+                                        <span className="font-label text-label-sm text-light-on-surface-variant tabular-nums">
+                                            {formatTime(msg.created_at)}
+                                        </span>
+                                        {isOwn && (
+                                            <span className="material-symbols-outlined text-[15px] text-read-blue" aria-label="Read">
+                                                done_all
+                                            </span>
+                                        )}
+                                    </span>
                                 </div>
-                            );
-                        })
-                    )}
-                    <div ref={messagesEndRef} />
+                            </div>
+                        );
+                    })
+                )}
+                <div ref={messagesEndRef} />
+            </main>
+
+            {/* Bottom Message Composer */}
+            <form onSubmit={handleSend} className="p-gutter-sm flex items-center gap-gutter-xs shrink-0">
+                <div className="flex-1 min-w-0 flex items-center gap-1 px-gutter-md py-1 rounded-full bg-light-surface-container-lowest shadow-sm">
+                    <label className="flex-1 min-w-0">
+                        <span className="sr-only">Message</span>
+                        <input
+                            ref={inputRef}
+                            type="text"
+                            placeholder="Message"
+                            value={input}
+                            onChange={(e) => setInput(e.target.value)}
+                            className="w-full py-1.5 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-body-md"
+                        />
+                    </label>
                 </div>
-            </div>
+                <button
+                    type="submit"
+                    aria-label="Send message"
+                    className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-primary text-light-on-primary shadow-md hover:bg-light-primary-container shrink-0 cursor-pointer"
+                >
+                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">send</span>
+                </button>
+            </form>
 
             {/* Context Menu */}
             {contextMenu && (
                 <div
-                    className="paper-context-menu"
-                    style={{ position: "fixed", top: contextMenu.y, left: contextMenu.x, zIndex: 50, minWidth: 140 }}
+                    className="fixed z-50 min-w-32 rounded-md bg-light-surface-container-lowest border border-light-outline-variant shadow-lg overflow-hidden py-1"
+                    style={{ top: contextMenu.y, left: contextMenu.x }}
                     onClick={(e) => e.stopPropagation()}
                 >
-                    <div className="paper-context-menu-item" onClick={handleEdit}>Edit</div>
-                    <div className="paper-context-menu-item" onClick={handleDelete}>Delete</div>
+                    <button
+                        type="button"
+                        onClick={handleEdit}
+                        className="w-full text-left px-gutter-md py-gutter-sm font-label text-label-md text-light-on-surface hover:bg-light-surface-container-low flex items-center gap-gutter-sm cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+                        <span>Edit</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleDelete}
+                        className="w-full text-left px-gutter-md py-gutter-sm font-label text-label-md text-light-error hover:bg-light-error-container/40 flex items-center gap-gutter-sm cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+                        <span>Delete</span>
+                    </button>
                 </div>
             )}
-
-            {/* Composer */}
-            <div className="spiral-binding" style={{ borderTop: "2px solid var(--color-ink)", position: "relative", zIndex: 10, flexShrink: 0, background: "var(--color-paper-white)" }}>
-                <form onSubmit={handleSend} style={{ display: "flex", padding: "12px 16px", gap: 8, alignItems: "center" }}>
-                    <input
-                        ref={inputRef}
-                        className="paper-input"
-                        type="text"
-                        placeholder="Write a note..."
-                        value={input}
-                        onChange={(e) => setInput(e.target.value)}
-                        style={{ flex: 1 }}
-                    />
-                    <button className="paper-btn paper-btn-primary" type="submit" style={{ padding: "8px 20px" }}>
-                        Send
-                    </button>
-                </form>
-            </div>
 
             {/* Incoming call overlay */}
             {incomingCall && (
                 <div className="incoming-call-overlay">
                     <div className="incoming-call-card">
-                        <div className="incoming-call-label">
-                            <span className="phone-ring-anim">📞</span> Incoming Call
-                        </div>
+                        <div className="incoming-call-label">Incoming Video Call</div>
 
                         <div className="incoming-call-avatar">
-                            {(incomingCall.callerAvatar || partnerAvatar) ? (
-                                <img src={incomingCall.callerAvatar || partnerAvatar} alt={incomingCall.callerName || partnerName} />
+                            {incomingCall.callerAvatar || partnerAvatar ? (
+                                <img
+                                    src={incomingCall.callerAvatar || partnerAvatar}
+                                    alt={incomingCall.callerName || partnerName}
+                                />
                             ) : (
                                 <span>{getInitial(incomingCall.callerName || partnerName)}</span>
                             )}
@@ -286,18 +311,20 @@ export default function ChatPage() {
 
                         <div className="incoming-call-actions">
                             <button
+                                type="button"
                                 className="incoming-action-btn incoming-action-reject"
                                 onClick={handleRejectCall}
-                                data-label="Decline"
+                                aria-label="Decline call"
                             >
-                                ✕
+                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">call_end</span>
                             </button>
                             <button
+                                type="button"
                                 className="incoming-action-btn incoming-action-accept"
                                 onClick={handleAcceptCall}
-                                data-label="Accept"
+                                aria-label="Accept call"
                             >
-                                ✓
+                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">videocam</span>
                             </button>
                         </div>
                     </div>

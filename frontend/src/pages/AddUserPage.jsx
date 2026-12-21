@@ -18,116 +18,119 @@ export default function AddUserPage() {
     const handleSearch = async (e) => {
         e.preventDefault();
         if (!query.trim()) return;
-        setLoading(true); setError(""); setSearched(true);
+        setLoading(true);
+        setError("");
+        setSearched(true);
         try {
             const res = await api.get(`/users/search?query=${encodeURIComponent(query.trim())}`);
             setResults(res.data || []);
         } catch (err) {
             setError(err.message);
             setResults([]);
-        } finally { setLoading(false); }
+        } finally {
+            setLoading(false);
+        }
     };
 
     const handleAdd = async (userId) => {
         try {
             await sendRequest(userId);
             setSentIds((prev) => new Set(prev).add(userId));
-        } catch (err) { setError(err.message); }
+        } catch (err) {
+            setError(err.message);
+        }
     };
 
     return (
-        <div style={{ height: "100%", display: "flex", flexDirection: "column", position: "relative" }}>
-            {/* Header */}
-            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 20px", background: "var(--color-paper-white)", borderBottom: "2px solid var(--color-ink)", flexShrink: 0, position: "relative" }}>
-                <div className="washi-tape washi-tape-pink" style={{ position: "absolute", bottom: -12, left: 0, right: 0, height: 12, borderRadius: 0, opacity: 0.4 }} />
-                <button className="paper-btn paper-btn-small" style={{ padding: "6px 12px", fontSize: 16 }} onClick={() => navigate("/home")}>
-                    &larr;
+        <div className="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col">
+            {/* Chattly Teal Header */}
+            <header className="w-full bg-light-primary-container text-light-on-primary px-gutter-md md:px-gutter-lg py-gutter-sm flex items-center gap-gutter-sm md:gap-gutter-md shadow-sm shrink-0">
+                <button
+                    type="button"
+                    aria-label="Back to chats"
+                    onClick={() => navigate("/home")}
+                    className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 transition-colors cursor-pointer"
+                >
+                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
                 </button>
-                <h1 style={{ fontFamily: "var(--font-brand)", fontSize: 24, fontWeight: 700 }}>Add Friend</h1>
-            </div>
+                <h1 className="font-headline text-headline-md">New Chat</h1>
+            </header>
 
-            {/* Search */}
-            <div style={{ position: "relative", zIndex: 5 }}>
-                <div style={{ maxWidth: 600, margin: "0 auto" }}>
-                    <form onSubmit={handleSearch}>
-                        <div style={{ display: "flex", padding: "16px 20px", gap: 8 }}>
+            {/* Search & Results */}
+            <main className="flex-1 p-page-margin md:p-gutter-xl flex flex-col items-center">
+                <div className="w-full max-w-lg flex flex-col gap-gutter-md">
+                    <form onSubmit={handleSearch} className="flex items-center gap-gutter-sm">
+                        <label className="flex-1 min-w-0 relative flex items-center">
+                            <span className="sr-only">Search by username</span>
+                            <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant absolute left-3.5 pointer-events-none" aria-hidden="true">search</span>
                             <input
-                                className="paper-input"
-                                type="text"
+                                type="search"
                                 placeholder="Search by username..."
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
-                                style={{ flex: 1 }}
+                                className="w-full pl-10 pr-gutter-md py-gutter-sm rounded-full bg-light-surface-container-lowest text-light-on-surface placeholder:text-light-on-surface-variant/70 border border-light-outline-variant focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none font-body text-body-md transition-colors"
                             />
-                            <button
-                                className="paper-btn paper-btn-primary"
-                                type="submit"
-                                disabled={loading}
-                                style={{ opacity: loading ? 0.5 : 1, padding: "8px 20px" }}
-                            >
-                                {loading ? "..." : "Search"}
-                            </button>
-                        </div>
+                        </label>
+                        <button
+                            type="submit"
+                            disabled={loading}
+                            className="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm min-h-10 rounded-full bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container transition-colors disabled:opacity-60 cursor-pointer shrink-0"
+                        >
+                            <span className="font-label text-label-lg">{loading ? "..." : "Search"}</span>
+                        </button>
                     </form>
 
                     {error && (
-                        <div style={{ padding: "0 20px 12px" }}>
-                            <div className="paper-alert paper-alert-error anim-scaleIn">{error}</div>
+                        <div className="px-gutter-md py-gutter-sm rounded-md bg-light-error-container text-light-on-error-container font-body text-body-md flex items-center gap-gutter-sm">
+                            <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">error</span>
+                            <span>{error}</span>
                         </div>
                     )}
-                </div>
-            </div>
 
-            {/* Results */}
-            <div style={{ flex: 1, overflowY: "auto", position: "relative", zIndex: 5 }}>
-                <div style={{ maxWidth: 600, margin: "0 auto", padding: "0 20px 20px" }}>
                     {searched && results.length === 0 && !loading && (
-                        <div style={{ textAlign: "center", padding: "40px 20px", display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
-                            <p style={{ fontFamily: "var(--font-note)", fontSize: 15, color: "var(--color-pencil)" }}>
-                                No notebooks found for "<span style={{ fontFamily: "var(--font-label)", color: "var(--color-ink)" }}>{query}</span>"
+                        <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 p-gutter-xl text-center flex flex-col items-center gap-gutter-sm text-light-on-surface-variant">
+                            <span className="material-symbols-outlined text-[32px] opacity-60" aria-hidden="true">person_search</span>
+                            <p className="font-body text-body-md">
+                                No users found for <span className="font-title text-light-on-surface">"{query}"</span>
                             </p>
                         </div>
                     )}
+
                     {results.length > 0 && (
-                        <div className="paper-card anim-foldIn" style={{ padding: 0, overflow: "hidden", transform: "rotate(-0.3deg)" }}>
-                            {results.map((u, i) => (
-                                <div
-                                    key={u.id}
-                                    className={`anim-slideUp delay-${Math.min(i + 1, 5)}`}
-                                    style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        padding: "14px 16px",
-                                        gap: 12,
-                                        borderBottom: i < results.length - 1 ? "1px dashed var(--color-paper-tan)" : "none",
-                                        transition: "background 0.2s ease"
-                                    }}
-                                    onMouseEnter={(e) => e.currentTarget.style.background = "var(--color-paper-cream)"}
-                                    onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
-                                >
-                                    <div className="paper-avatar">
+                        <ul className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm divide-y divide-light-surface-container overflow-hidden">
+                            {results.map((u) => (
+                                <li key={u.id} className="flex items-center gap-gutter-md px-gutter-md py-gutter-sm">
+                                    <div className="w-11 h-11 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center overflow-hidden shrink-0">
                                         {u.avatar ? (
-                                            <img src={u.avatar} alt={u.username} />
+                                            <img src={u.avatar} alt={u.username} className="w-full h-full object-cover" />
                                         ) : (
-                                            <span>{getInitial(u.username)}</span>
+                                            <span className="font-title text-title-md">{getInitial(u.username)}</span>
                                         )}
                                     </div>
-                                    <div style={{ flex: 1, fontFamily: "var(--font-label)", fontSize: 15, fontWeight: 600 }}>{u.username}</div>
+                                    <span className="flex-1 min-w-0 truncate font-title text-title-md text-light-on-surface">
+                                        {u.username}
+                                    </span>
                                     {sentIds.has(u.id) ? (
-                                        <span className="paper-tag paper-tag-green anim-scaleIn" style={{ fontWeight: 700 }}>
-                                            Sent
+                                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-accent-soft text-light-primary font-label text-label-md shrink-0">
+                                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">check</span>
+                                            <span>Sent</span>
                                         </span>
                                     ) : (
-                                        <button className="paper-btn paper-btn-primary paper-btn-small" onClick={() => handleAdd(u.id)}>
-                                            Add
+                                        <button
+                                            type="button"
+                                            onClick={() => handleAdd(u.id)}
+                                            className="inline-flex items-center justify-center gap-1 px-gutter-md py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors cursor-pointer shrink-0"
+                                        >
+                                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">person_add</span>
+                                            <span>Add</span>
                                         </button>
                                     )}
-                                </div>
+                                </li>
                             ))}
-                        </div>
+                        </ul>
                     )}
                 </div>
-            </div>
+            </main>
         </div>
     );
 }

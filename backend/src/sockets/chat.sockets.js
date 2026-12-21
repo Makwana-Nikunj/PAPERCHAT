@@ -4,8 +4,12 @@ import { getUserChats, createMessage, editMessage, deleteMessage } from "../cont
 import { initCallSocket } from "./call.sockets.js";
 
 let ioInstance = null;
+// Map<string, Set<string>> of userId -> active socket IDs
+const onlineUsers = new Map();
 
 const getIO = () => ioInstance;
+
+const getOnlineUserIds = () => Array.from(onlineUsers.keys());
 
 const initChatSocket = (io) => {
 
@@ -28,13 +32,33 @@ const initChatSocket = (io) => {
     io.on("connection", async (socket) => {
         try {
             const userId = socket.userId;
+            const userKey = String(userId);
+
+            // Track online presence across multiple tabs/connections
+            let userSockets = onlineUsers.get(userKey);
+            const wasOffline = !userSockets || userSockets.size === 0;
+            if (!userSockets) {
+                userSockets = new Set();
+                onlineUsers.set(userKey, userSockets);
+            }
+            userSockets.add(socket.id);
+
+            // Send current online users to this socket and notify others if newly online
+            socket.emit("online_users", getOnlineUserIds());
+            if (wasOffline) {
+                socket.broadcast.emit("user_online", { userId: userKey });
+            }
+
+            socket.on("get_online_users", () => {
+                socket.emit("online_users", getOnlineUserIds());
+            });
 
             // Join personal room + all chat rooms
-            socket.join(String(userId));
+            socket.join(userKey);
             const chats = await getUserChats(userId);
             chats.forEach(chat => socket.join(String(chat.id)));
 
-            // JOIN NEW CHAT
+            // JOIN NEW CHAT    
             socket.on("join_chat", (chatId) => {
                 if (chatId) socket.join(String(chatId));
             });
@@ -77,6 +101,14 @@ const initChatSocket = (io) => {
 
             // DISCONNECT
             socket.on("disconnect", () => {
+                const sockets = onlineUsers.get(userKey);
+                if (sockets) {
+                    sockets.delete(socket.id);
+                    if (sockets.size === 0) {
+                        onlineUsers.delete(userKey);
+                        io.emit("user_offline", { userId: userKey });
+                    }
+                }
                 console.log(`User ${userId} disconnected`);
             });
 

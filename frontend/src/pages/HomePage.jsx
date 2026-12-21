@@ -7,11 +7,26 @@ import { useVideoCall } from "../context/useVideoCall";
 export default function HomePage() {
     const navigate = useNavigate();
     const { user, logout } = useAuth();
-    const { chats, requests, acceptRequest, rejectRequest, loadRequests, messages, loadingMessages, sendMessage, editMessage, deleteMessage, switchChat, activeChat } = useChat();
+    const {
+        chats,
+        requests,
+        acceptRequest,
+        rejectRequest,
+        loadRequests,
+        messages,
+        loadingMessages,
+        sendMessage,
+        editMessage,
+        deleteMessage,
+        switchChat,
+        activeChat,
+        isUserOnline,
+        socketConnected,
+    } = useChat();
     const { incomingCall, setIncomingCall, startCall, acceptCall, rejectCall, callStatus } = useVideoCall();
-    const [search, setSearch] = useState("");
 
-    // Chat panel state
+    const [search, setSearch] = useState("");
+    const [activeFilter, setActiveFilter] = useState("all");
     const [input, setInput] = useState("");
     const [editingId, setEditingId] = useState(null);
     const [editContent, setEditContent] = useState("");
@@ -23,22 +38,21 @@ export default function HomePage() {
         loadRequests();
     }, []);
 
-    // Enrich incoming call with partner name from any chat
     useEffect(() => {
         if (incomingCall && !incomingCall.callerName) {
-            const incomingChat = chats.find(c => String(c.id) === String(incomingCall.chatId));
+            const incomingChat = chats.find((c) => String(c.id) === String(incomingCall.chatId));
             if (incomingChat) {
-                setIncomingCall(prev => prev ? { ...prev, callerName: incomingChat.partner_name, callerAvatar: incomingChat.partner_avatar } : prev);
+                setIncomingCall((prev) =>
+                    prev ? { ...prev, callerName: incomingChat.partner_name, callerAvatar: incomingChat.partner_avatar } : prev
+                );
             }
         }
     }, [incomingCall, chats, setIncomingCall]);
 
-    // Auto-scroll to bottom when messages change
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages]);
 
-    // Close context menu on click
     useEffect(() => {
         const handleClick = () => setContextMenu(null);
         window.addEventListener("click", handleClick);
@@ -53,6 +67,9 @@ export default function HomePage() {
     };
 
     const filteredChats = chats.filter((chat) => {
+        if (activeFilter === "unread" && !(chat.unread_count > 0)) {
+            return false;
+        }
         if (search.trim()) {
             return chat.partner_name?.toLowerCase().includes(search.toLowerCase());
         }
@@ -66,7 +83,6 @@ export default function HomePage() {
         setContextMenu(null);
     };
 
-    // Chat panel handlers
     const handleSend = (e) => {
         e.preventDefault();
         if (!input.trim() || !activeChat) return;
@@ -116,17 +132,15 @@ export default function HomePage() {
         return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     };
 
-
     const handleBackToSidebar = () => {
         switchChat(null);
     };
 
-    // Video call handlers
     const handleStartCall = () => {
         if (!activeChat) return;
         startCall(activeChat.id);
         navigate(`/call/${activeChat.id}`, {
-            state: { partnerName: activeChat.partner_name, partnerAvatar: activeChat.partner_avatar }
+            state: { partnerName: activeChat.partner_name, partnerAvatar: activeChat.partner_avatar },
         });
     };
 
@@ -134,7 +148,10 @@ export default function HomePage() {
         acceptCall();
         const cId = incomingCall.chatId;
         navigate(`/call/${cId}`, {
-            state: { partnerName: incomingCall.callerName || activeChat?.partner_name, partnerAvatar: incomingCall.callerAvatar || activeChat?.partner_avatar }
+            state: {
+                partnerName: incomingCall.callerName || activeChat?.partner_name,
+                partnerAvatar: incomingCall.callerAvatar || activeChat?.partner_avatar,
+            },
         });
     };
 
@@ -143,210 +160,501 @@ export default function HomePage() {
     };
 
     return (
-        <div className="home-layout">
-            {/* ===== TOP HEADER ===== */}
-            <header className="paper-header">
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <div className="paper-avatar anim-bounce" style={{ width: 40, height: 40, background: "var(--color-crayon-purple)", color: "white", cursor: "pointer" }} onClick={() => navigate("/profile")}>
-                        {user?.avatar ? (
-                            <img src={user.avatar} alt={user.username} />
-                        ) : (
-                            <span>{getInitial(user?.username)}</span>
-                        )}
+        <div className="h-screen w-full flex flex-col bg-light-surface text-light-on-surface font-body antialiased overflow-hidden">
+            {/* Full-bleed Split Shell */}
+            <div className="flex-1 grid grid-cols-1 md:grid-cols-12 min-h-0 bg-light-surface-container-lowest">
+                {/* ===== LEFT SIDEBAR ===== */}
+                <aside
+                    className={`${
+                        activeChat ? "hidden md:flex" : "flex"
+                    } md:col-span-4 lg:col-span-4 bg-light-surface-container-lowest md:border-r border-light-outline-variant/60 flex-col min-h-0 relative`}
+                >
+                    {/* Mobile Header (Teal) */}
+                    <header className="md:hidden w-full bg-light-primary-container text-light-on-primary px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm shadow-sm shrink-0">
+                        <div className="flex items-center gap-gutter-sm">
+                            <img
+                                src="/chattly_logo.jpg"
+                                alt="Chattly logo"
+                                className="w-8 h-8 rounded-full object-cover shadow-sm shrink-0 bg-white"
+                            />
+                            <h1 className="font-headline text-headline-md tracking-tight">Chattly</h1>
+                        </div>
+                        <div className="flex items-center gap-gutter-xs">
+                            <button
+                                type="button"
+                                aria-label="New chat"
+                                onClick={() => navigate("/add-user")}
+                                className="inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-light-on-primary/10 transition-colors cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">person_add</span>
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Open profile"
+                                onClick={() => navigate("/profile")}
+                                className="relative inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-lowest text-light-primary shrink-0 cursor-pointer"
+                            >
+                                {user?.avatar ? (
+                                    <img src={user.avatar} alt={user.username} className="w-full h-full object-cover rounded-full" />
+                                ) : (
+                                    <span className="font-title text-title-md">{getInitial(user?.username)}</span>
+                                )}
+                                {(socketConnected || isUserOnline(user?.id)) && (
+                                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-whatsapp-bright ring-2 ring-light-primary-container" aria-hidden="true" />
+                                )}
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Logout"
+                                onClick={handleLogout}
+                                className="inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-light-on-primary/10 transition-colors cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">logout</span>
+                            </button>
+                        </div>
+                    </header>
+
+                    {/* Desktop User Toolbar */}
+                    <header className="hidden md:flex px-gutter-md py-gutter-sm bg-light-surface-container-low border-b border-light-outline-variant/50 items-center justify-between gap-gutter-sm shrink-0">
+                        <button
+                            type="button"
+                            aria-label="Open profile"
+                            onClick={() => navigate("/profile")}
+                            className="relative inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-primary-container text-light-on-primary hover:opacity-90 transition-opacity shrink-0 cursor-pointer"
+                        >
+                            {user?.avatar ? (
+                                <img src={user.avatar} alt={user.username} className="w-full h-full object-cover rounded-full" />
+                            ) : (
+                                <span className="font-title text-title-md">{getInitial(user?.username)}</span>
+                            )}
+                            {(socketConnected || isUserOnline(user?.id)) && (
+                                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-whatsapp-bright ring-2 ring-light-surface-container-low" aria-hidden="true" />
+                            )}
+                        </button>
+
+                        <div className="flex items-center gap-gutter-xs shrink-0">
+                            <button
+                                type="button"
+                                aria-label="New chat"
+                                title="Add friend / New chat"
+                                onClick={() => navigate("/add-user")}
+                                className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-high transition-colors cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">chat</span>
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Profile"
+                                title="Profile"
+                                onClick={() => navigate("/profile")}
+                                className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-high transition-colors cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">person</span>
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Logout"
+                                title="Logout"
+                                onClick={handleLogout}
+                                className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-high transition-colors cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">logout</span>
+                            </button>
+                        </div>
+                    </header>
+
+                    {/* Search & Filter Chips */}
+                    <div className="p-gutter-md flex flex-col gap-gutter-sm border-b border-light-outline-variant/40 shrink-0">
+                        <label className="flex flex-col w-full">
+                            <span className="sr-only">Search or start new chat</span>
+                            <div className="relative flex items-center">
+                                <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant absolute left-3.5 pointer-events-none" aria-hidden="true">search</span>
+                                <input
+                                    type="search"
+                                    placeholder="Search or start new chat"
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    className="w-full pl-10 pr-gutter-md py-gutter-sm rounded-full bg-light-surface-container-low text-light-on-surface placeholder:text-light-on-surface-variant/70 border border-transparent focus:border-light-primary focus:bg-light-surface-container-lowest focus:ring-2 focus:ring-light-primary/20 focus:outline-none font-body text-body-md transition-colors"
+                                />
+                            </div>
+                        </label>
+
+                        <div className="flex items-center gap-gutter-xs">
+                            {[
+                                { id: "all", label: "All" },
+                                { id: "unread", label: "Unread" },
+                                { id: "groups", label: "Groups" },
+                            ].map((chip) => (
+                                <button
+                                    key={chip.id}
+                                    type="button"
+                                    onClick={() => setActiveFilter(chip.id)}
+                                    className={`px-3 py-1 rounded-full font-label text-label-md transition-colors cursor-pointer ${
+                                        activeFilter === chip.id
+                                            ? "bg-accent-soft text-light-primary"
+                                            : "bg-light-surface-container-low text-light-on-surface-variant hover:bg-light-surface-container-high"
+                                    }`}
+                                >
+                                    {chip.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                    <div className="paper-logo">PAPERCHAT</div>
-                </div>
-
-                <div style={{ display: "flex", gap: 10 }}>
-                    <button className="paper-btn paper-btn-primary anim-pop" onClick={() => navigate("/add-user")}>
-                        Add
-                    </button>
-                    <button className="paper-btn anim-pop" onClick={handleLogout}>
-                        Logout
-                    </button>
-                </div>
-            </header>
-
-            {/* ===== MAIN CONTENT ===== */}
-            <div className="paper-main-container">
-                {/* ===== SIDEBAR ===== */}
-                <div className={`paper-sidebar${activeChat ? " hide-mobile" : ""}`}>
-                    {/* Search */}
-                    <div style={{ marginBottom: 16 }}>
-                        <input
-                            className="paper-input"
-                            type="text"
-                            placeholder="Search notes..."
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                        />
-                    </div>
-
-                    <div style={{ borderBottom: "2px dashed var(--color-paper-tan)", marginBottom: 16 }} />
 
                     {/* Friend Requests */}
                     {requests.length > 0 && (
-                        <div style={{ marginBottom: 16 }}>
-                            <div className="section-label">Friend Requests ({requests.length})</div>
-                            {requests.map((req) => (
-                                <div key={req.id} className="request-card anim-slideUp">
-                                    <div className="paper-avatar" style={{ width: 32, height: 32, fontSize: 13 }}>
-                                        {req.sender_avatar ? <img src={req.sender_avatar} alt={req.sender_username} /> : <span>{getInitial(req.sender_username)}</span>}
+                        <div className="px-gutter-md py-gutter-sm bg-light-surface-container-low/60 border-b border-light-outline-variant/40 flex flex-col gap-gutter-xs shrink-0">
+                            <span className="font-label text-label-sm text-light-primary uppercase tracking-wide">
+                                Chat Requests ({requests.length})
+                            </span>
+                            <div className="flex flex-col gap-gutter-xs">
+                                {requests.map((req) => (
+                                    <div
+                                        key={req.id}
+                                        className="flex items-center gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-lowest border border-light-outline-variant/50"
+                                    >
+                                        <div className="w-9 h-9 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center overflow-hidden shrink-0">
+                                            {req.sender_avatar ? (
+                                                <img src={req.sender_avatar} alt={req.sender_username} className="w-full h-full object-cover" />
+                                            ) : (
+                                                <span className="font-title text-title-md">{getInitial(req.sender_username)}</span>
+                                            )}
+                                        </div>
+                                        <span className="flex-1 min-w-0 truncate font-title text-title-md text-light-on-surface">
+                                            {req.sender_username}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            aria-label="Accept request"
+                                            onClick={() => acceptRequest(req.id)}
+                                            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-accent-soft text-light-primary hover:bg-whatsapp-bright hover:text-light-on-surface transition-colors cursor-pointer"
+                                        >
+                                            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">check</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            aria-label="Decline request"
+                                            onClick={() => rejectRequest(req.id)}
+                                            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-error-container text-light-on-error-container hover:opacity-80 transition-opacity cursor-pointer"
+                                        >
+                                            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+                                        </button>
                                     </div>
-                                    <div style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }} className="font-label">{req.sender_username}</div>
-                                    <button className="paper-icon-btn success" onClick={() => acceptRequest(req.id)}>✓</button>
-                                    <button className="paper-icon-btn danger" onClick={() => rejectRequest(req.id)}>✕</button>
-                                </div>
-                            ))}
-                            <div style={{ borderBottom: "2px dashed var(--color-paper-tan)", margin: "16px 0" }} />
+                                ))}
+                            </div>
                         </div>
                     )}
 
-                    <div className="section-label" style={{ marginBottom: 8 }}>&rarr; Recent Chats</div>
-
-                    {/* Chat list */}
-                    <div className="chat-list">
+                    {/* Chats List */}
+                    <nav aria-label="Chats" className="flex-1 overflow-y-auto pb-20 md:pb-0">
                         {filteredChats.length === 0 ? (
-                            <div className="empty-state-sidebar">
-                                <p>No conversations yet</p>
+                            <div className="p-gutter-xl text-center flex flex-col items-center gap-gutter-sm text-light-on-surface-variant">
+                                <span className="material-symbols-outlined text-[32px] opacity-60" aria-hidden="true">chat_bubble_outline</span>
+                                <p className="font-body text-body-md">No conversations yet</p>
                             </div>
                         ) : (
-                            filteredChats.map((chat, i) => (
-                                <div
-                                    key={chat.id}
-                                    className={`chat-item anim-slideUp delay-${Math.min(i + 1, 5)} ${activeChat?.id === chat.id ? "active" : ""}`}
-                                    onClick={() => handleChatClick(chat)}
+                            <ul className="divide-y divide-light-surface-container">
+                                {filteredChats.map((chat) => {
+                                    const isActive = activeChat?.id === chat.id;
+                                    const partnerOnline = isUserOnline(chat.partner_id);
+                                    return (
+                                        <li key={chat.id}>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleChatClick(chat)}
+                                                aria-current={isActive ? "page" : undefined}
+                                                className={`w-full text-left flex items-center gap-gutter-md px-gutter-md py-gutter-sm transition-colors cursor-pointer ${
+                                                    isActive ? "bg-light-surface-container" : "hover:bg-light-surface-container-low"
+                                                }`}
+                                            >
+                                                <div className="relative w-12 h-12 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center shrink-0">
+                                                    <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                                                        {chat.partner_avatar ? (
+                                                            <img src={chat.partner_avatar} alt={chat.partner_name} className="w-full h-full object-cover" />
+                                                        ) : (
+                                                            <span className="font-title text-title-lg">{getInitial(chat.partner_name)}</span>
+                                                        )}
+                                                    </div>
+                                                    {partnerOnline && (
+                                                        <span
+                                                            title="Online"
+                                                            className={`absolute bottom-0 right-0 w-3 h-3 rounded-full bg-whatsapp-bright ring-2 ${
+                                                                isActive ? "ring-light-surface-container" : "ring-light-surface-container-lowest"
+                                                            }`}
+                                                            aria-hidden="true"
+                                                        />
+                                                    )}
+                                                </div>
+                                                <div className="min-w-0 flex-1 py-gutter-xs">
+                                                    <div className="flex items-center justify-between gap-gutter-sm">
+                                                        <span className="font-title text-title-md text-light-on-surface truncate">
+                                                            {chat.partner_name}
+                                                        </span>
+                                                        {chat.last_message_time && (
+                                                            <span className="font-label text-label-sm text-light-on-surface-variant tabular-nums shrink-0">
+                                                                {formatTime(chat.last_message_time)}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex items-center gap-1 mt-0.5">
+                                                        {chat.last_message && (
+                                                            <span className="material-symbols-outlined text-[16px] text-read-blue shrink-0" aria-hidden="true">done_all</span>
+                                                        )}
+                                                        <p className="font-body text-body-md text-light-on-surface-variant truncate">
+                                                            {chat.last_message || "Tap to start chatting"}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </nav>
+
+                    {/* Mobile Floating New Chat FAB */}
+                    <button
+                        type="button"
+                        aria-label="New chat"
+                        onClick={() => navigate("/add-user")}
+                        className="md:hidden fixed bottom-6 right-5 inline-flex items-center justify-center w-14 h-14 rounded-lg bg-light-primary-container text-light-on-primary shadow-lg hover:bg-light-primary transition-colors cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-[24px]" aria-hidden="true">add_comment</span>
+                    </button>
+                </aside>
+
+                {/* ===== RIGHT PANE: ACTIVE CHAT OR EMPTY WELCOME ===== */}
+                {activeChat ? (
+                    <main className="md:col-span-8 lg:col-span-8 flex flex-col min-h-0 overflow-hidden bg-whatsapp-sand">
+                        {/* Conversation Header */}
+                        <div className="px-gutter-sm md:px-gutter-lg py-gutter-sm bg-light-primary-container text-light-on-primary md:bg-light-surface-container-low md:text-light-on-surface md:border-b md:border-light-outline-variant/50 flex items-center justify-between gap-gutter-sm shadow-sm md:shadow-none shrink-0">
+                            <div className="flex items-center gap-gutter-xs md:gap-gutter-md min-w-0">
+                                <button
+                                    type="button"
+                                    aria-label="Back to chats"
+                                    onClick={handleBackToSidebar}
+                                    className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-light-on-primary/10 shrink-0 cursor-pointer"
                                 >
-                                    <div className="paper-avatar" style={{ width: 44, height: 44, fontSize: 18 }}>
-                                        {chat.partner_avatar ? <img src={chat.partner_avatar} alt={chat.partner_name} /> : <span>{getInitial(chat.partner_name)}</span>}
-                                        <div className="online-dot" />
+                                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+                                </button>
+                                <div className="relative w-9 h-9 md:w-10 md:h-10 rounded-full bg-light-surface-container-lowest md:bg-light-primary-container text-light-primary md:text-light-on-primary flex items-center justify-center shrink-0">
+                                    <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                                        {activeChat.partner_avatar ? (
+                                            <img src={activeChat.partner_avatar} alt={activeChat.partner_name} className="w-full h-full object-cover" />
+                                        ) : (
+                                            <span className="font-title text-title-md">{getInitial(activeChat.partner_name)}</span>
+                                        )}
                                     </div>
-                                    <div className="chat-info">
-                                        <div className="chat-name">{chat.partner_name}</div>
-                                        {chat.last_message && <div className="chat-preview">{chat.last_message}</div>}
-                                    </div>
-                                    {/* Unread count / Selection indicator */}
-                                    {activeChat?.id === chat.id ? (
-                                        <div className="selection-circle filled" />
-                                    ) : (
-                                        <div className="selection-circle" />
+                                    {isUserOnline(activeChat.partner_id) && (
+                                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-whatsapp-bright ring-2 ring-light-primary-container md:ring-light-surface-container-low" aria-hidden="true" />
                                     )}
                                 </div>
-                            ))
-                        )}
-                    </div>
-                </div>
+                                <div className="flex flex-col min-w-0 pl-1 md:pl-0">
+                                    <h1 className="font-title text-title-md md:text-title-lg truncate">{activeChat.partner_name}</h1>
+                                    <span
+                                        className={`font-label text-label-sm ${
+                                            isUserOnline(activeChat.partner_id)
+                                                ? "text-light-on-primary-container md:text-online"
+                                                : "text-light-on-primary/70 md:text-light-on-surface-variant"
+                                        }`}
+                                    >
+                                        {isUserOnline(activeChat.partner_id) ? "online" : "offline"}
+                                    </span>
+                                </div>
+                            </div>
 
-                {/* ===== CHAT AREA ===== */}
-                <div className={`paper-chat-area${activeChat ? " show-mobile" : ""}`}>
-                    <div className="paper-chat-container">
-                        {activeChat ? (
-                            <>
-                                {/* Chat Header */}
-                                <div className="chat-header">
-                                    <div className="mobile-back" onClick={handleBackToSidebar}>&larr;</div>
-                                    <div className="paper-avatar" style={{ width: 36, height: 36, fontSize: 14 }}>
-                                        {activeChat.partner_avatar ? <img src={activeChat.partner_avatar} alt={activeChat.partner_name} /> : <span>{getInitial(activeChat.partner_name)}</span>}
-                                    </div>
-                                    <div style={{ flex: 1 }}>
-                                        <div className="chat-header-name">{activeChat.partner_name}</div>
-                                    </div>
-                                    <div className="chat-actions">
-                                        <button
-                                            className="chat-call-btn"
-                                            onClick={handleStartCall}
-                                            title="Video call"
-                                            disabled={callStatus !== "idle"}
+                            <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                    type="button"
+                                    aria-label="Video call"
+                                    title="Video call"
+                                    onClick={handleStartCall}
+                                    disabled={callStatus !== "idle"}
+                                    className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">videocam</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* WhatsApp Sand Message Area */}
+                        <div className="flex-1 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto">
+                            <div className="flex justify-center my-gutter-xs">
+                                <span className="font-label text-label-sm px-3 py-1 rounded-md bg-light-surface-container-lowest/90 text-light-on-surface-variant shadow-sm uppercase tracking-wide">
+                                    Today
+                                </span>
+                            </div>
+
+                            {loadingMessages ? (
+                                <div className="flex-1 flex items-center justify-center">
+                                    <div className="w-8 h-8 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
+                                </div>
+                            ) : messages.length === 0 ? (
+                                <div className="flex-1 flex items-center justify-center">
+                                    <span className="font-body text-body-md px-4 py-2 rounded-full bg-light-surface-container-lowest/85 text-light-on-surface-variant shadow-sm">
+                                        No messages yet — say hello!
+                                    </span>
+                                </div>
+                            ) : (
+                                messages.map((msg) => {
+                                    const isOwn = msg.sender_id === user?.id;
+                                    return (
+                                        <div
+                                            key={msg.id}
+                                            className={`flex flex-col ${isOwn ? "items-end self-end" : "items-start self-start"} max-w-[85%] md:max-w-lg min-w-0`}
                                         >
-                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                                <polygon points="23 7 16 12 23 17 23 7" />
-                                                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Messages */}
-                                <div className="chat-messages notebook-lines">
-                                    <div className="messages-inner">
-                                        {loadingMessages ? (
-                                            <div className="loading-container"><div className="pencil-loading" /></div>
-                                        ) : messages.length === 0 ? (
-                                            <div className="empty-chat">
-                                                <p>No notes yet — say hello!</p>
-                                            </div>
-                                        ) : (
-                                            messages.map((msg) => {
-                                                const isOwn = msg.sender_id === user?.id;
-                                                return (
-                                                    <div key={msg.id} className={`message-row ${isOwn ? "sent" : "received"}`}>
-                                                        <div
-                                                            className={`message-bubble ${isOwn ? "sent" : "received"}`}
-                                                            onContextMenu={(e) => handleContextMenu(e, msg)}
+                                            <div
+                                                onContextMenu={(e) => handleContextMenu(e, msg)}
+                                                className={`px-gutter-md py-gutter-sm rounded-lg shadow-sm flex items-end gap-gutter-sm ${
+                                                    isOwn
+                                                        ? "rounded-tr-none bg-whatsapp-mint text-on-whatsapp-mint"
+                                                        : "rounded-tl-none bg-light-surface-container-lowest text-light-on-surface"
+                                                }`}
+                                            >
+                                                {editingId === msg.id ? (
+                                                    <form onSubmit={handleEditSubmit} className="flex items-center gap-gutter-xs">
+                                                        <input
+                                                            className="px-2 py-1 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-primary focus:outline-none font-body text-body-md"
+                                                            value={editContent}
+                                                            onChange={(e) => setEditContent(e.target.value)}
+                                                            autoFocus
+                                                        />
+                                                        <button
+                                                            type="submit"
+                                                            className="px-2 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
                                                         >
-                                                            {editingId === msg.id ? (
-                                                                <form onSubmit={handleEditSubmit} className="edit-form">
-                                                                    <input className="paper-input-mini" value={editContent} onChange={(e) => setEditContent(e.target.value)} autoFocus />
-                                                                    <button type="submit" className="paper-btn-mini success">ok</button>
-                                                                    <button type="button" className="paper-btn-mini" onClick={() => setEditingId(null)}>x</button>
-                                                                </form>
-                                                            ) : (
-                                                                <div className="message-content">{msg.content}</div>
-                                                            )}
-                                                            <div className="message-time">{formatTime(msg.created_at)}</div>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })
-                                        )}
-                                        <div ref={messagesEndRef} />
-                                    </div>
-                                </div>
+                                                            Save
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setEditingId(null)}
+                                                            className="px-2 py-1 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm cursor-pointer"
+                                                        >
+                                                            Cancel
+                                                        </button>
+                                                    </form>
+                                                ) : (
+                                                    <p className="font-body text-body-md md:text-body-lg break-words">{msg.content}</p>
+                                                )}
+                                                <span className="inline-flex items-center gap-1 shrink-0">
+                                                    <span className="font-label text-label-sm text-light-on-surface-variant tabular-nums">
+                                                        {formatTime(msg.created_at)}
+                                                    </span>
+                                                    {isOwn && (
+                                                        <span className="material-symbols-outlined text-[15px] text-read-blue" aria-label="Read">
+                                                            done_all
+                                                        </span>
+                                                    )}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
+                            <div ref={messagesEndRef} />
+                        </div>
 
-                                {/* Input Area */}
-                                <div className="chat-input-area">
-                                    <form onSubmit={handleSend} className="chat-form">
-                                        <input
-                                            ref={inputRef}
-                                            className="paper-input"
-                                            type="text"
-                                            placeholder="Write a note..."
-                                            value={input}
-                                            onChange={(e) => setInput(e.target.value)}
-                                        />
-                                        <button className="paper-btn paper-btn-primary" type="submit">Send</button>
-                                    </form>
-                                </div>
+                        {/* Bottom Message Composer */}
+                        <form
+                            onSubmit={handleSend}
+                            className="p-gutter-sm md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
+                        >
+                            <div className="flex-1 min-w-0 flex items-center gap-1 px-gutter-sm md:px-gutter-md py-1 md:py-1.5 rounded-full bg-light-surface-container-lowest shadow-sm md:shadow-none md:border md:border-light-outline-variant/40">
+                                <label className="flex-1 min-w-0">
+                                    <span className="sr-only">Type a message</span>
+                                    <input
+                                        ref={inputRef}
+                                        type="text"
+                                        placeholder="Type a message"
+                                        value={input}
+                                        onChange={(e) => setInput(e.target.value)}
+                                        className="w-full py-1 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-body-md"
+                                    />
+                                </label>
+                            </div>
+                            <button
+                                type="submit"
+                                aria-label="Send message"
+                                className="inline-flex items-center justify-center w-11 h-11 md:w-10 md:h-10 rounded-full bg-light-primary text-light-on-primary shadow-md md:shadow-sm hover:bg-light-primary-container transition-colors shrink-0 cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">send</span>
+                            </button>
+                        </form>
 
-                                {/* Context Menu */}
-                                {contextMenu && (
-                                    <div className="paper-context-menu" style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()}>
-                                        <div className="paper-context-menu-item" onClick={handleEdit}>Edit</div>
-                                        <div className="paper-context-menu-item" onClick={handleDelete}>Delete</div>
-                                    </div>
-                                )}
-                            </>
-                        ) : (
-                            <div className="no-chat-selected">
-                                <div className="paper-logo large">PAPERCHAT</div>
-                                <p>Select a conversation to start reading notes</p>
+                        {/* Context Menu */}
+                        {contextMenu && (
+                            <div
+                                className="fixed z-50 min-w-32 rounded-md bg-light-surface-container-lowest border border-light-outline-variant shadow-lg overflow-hidden py-1"
+                                style={{ top: contextMenu.y, left: contextMenu.x }}
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <button
+                                    type="button"
+                                    onClick={handleEdit}
+                                    className="w-full text-left px-gutter-md py-gutter-sm font-label text-label-md text-light-on-surface hover:bg-light-surface-container-low flex items-center gap-gutter-sm cursor-pointer"
+                                >
+                                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+                                    <span>Edit</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleDelete}
+                                    className="w-full text-left px-gutter-md py-gutter-sm font-label text-label-md text-light-error hover:bg-light-error-container/40 flex items-center gap-gutter-sm cursor-pointer"
+                                >
+                                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+                                    <span>Delete</span>
+                                </button>
                             </div>
                         )}
-                    </div>
-                </div>
+                    </main>
+                ) : (
+                    /* Empty Welcome Pane (Desktop) */
+                    <main className="hidden md:flex md:col-span-8 lg:col-span-8 bg-light-surface-container-low flex-col items-center justify-between p-gutter-xl text-center border-b-4 border-whatsapp-bright">
+                        <div aria-hidden="true" />
+
+                        <div className="max-w-md flex flex-col items-center gap-gutter-md">
+                            <img
+                                src="/chattly_logo.jpg"
+                                alt="Chattly logo"
+                                className="w-20 h-20 rounded-full object-cover shadow-md border border-light-outline-variant/40 bg-white"
+                            />
+                            <div className="flex flex-col gap-gutter-xs">
+                                <h1 className="font-headline text-headline-lg text-light-on-surface">Chattly Web</h1>
+                                <p className="font-body text-body-md text-light-on-surface-variant">
+                                    Send and receive messages without keeping your phone online. Select a chat to start messaging.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => navigate("/add-user")}
+                                className="mt-gutter-xs inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-10 rounded-full bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container transition-colors cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">add_comment</span>
+                                <span className="font-label text-label-lg">Start a new chat</span>
+                            </button>
+                        </div>
+
+                        <div className="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
+                            <span className="font-label text-label-sm">End-to-end encrypted</span>
+                        </div>
+                    </main>
+                )}
             </div>
 
             {/* Incoming call overlay */}
             {incomingCall && (
                 <div className="incoming-call-overlay">
                     <div className="incoming-call-card">
-                        <div className="incoming-call-label">
-                            <span className="phone-ring-anim">📞</span> Incoming Call
-                        </div>
+                        <div className="incoming-call-label">Incoming Video Call</div>
 
                         <div className="incoming-call-avatar">
-                            {(incomingCall.callerAvatar || activeChat?.partner_avatar) ? (
-                                <img src={incomingCall.callerAvatar || activeChat?.partner_avatar} alt={incomingCall.callerName || activeChat?.partner_name || "Caller"} />
+                            {incomingCall.callerAvatar || activeChat?.partner_avatar ? (
+                                <img
+                                    src={incomingCall.callerAvatar || activeChat?.partner_avatar}
+                                    alt={incomingCall.callerName || activeChat?.partner_name || "Caller"}
+                                />
                             ) : (
                                 <span>{getInitial(incomingCall.callerName || activeChat?.partner_name)}</span>
                             )}
@@ -354,23 +662,27 @@ export default function HomePage() {
                             <div className="pulse-ring pulse-ring-delay" />
                         </div>
 
-                        <div className="incoming-call-name">{incomingCall.callerName || activeChat?.partner_name || "Someone"}</div>
+                        <div className="incoming-call-name">
+                            {incomingCall.callerName || activeChat?.partner_name || "Someone"}
+                        </div>
                         <div className="incoming-call-subtitle">wants to video chat with you</div>
 
                         <div className="incoming-call-actions">
                             <button
+                                type="button"
                                 className="incoming-action-btn incoming-action-reject"
                                 onClick={handleRejectCall}
-                                data-label="Decline"
+                                aria-label="Decline call"
                             >
-                                ✕
+                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">call_end</span>
                             </button>
                             <button
+                                type="button"
                                 className="incoming-action-btn incoming-action-accept"
                                 onClick={handleAcceptCall}
-                                data-label="Accept"
+                                aria-label="Accept call"
                             >
-                                ✓
+                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">videocam</span>
                             </button>
                         </div>
                     </div>

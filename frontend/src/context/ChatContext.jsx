@@ -12,6 +12,8 @@ export function ChatProvider({ children }) {
     const [messages, setMessages] = useState([]);
     const [requests, setRequests] = useState([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
+    const [onlineUsers, setOnlineUsers] = useState(() => new Set());
+    const [socketConnected, setSocketConnected] = useState(false);
     const socketRef = useRef(null);
 
     // Connect socket when authenticated
@@ -27,6 +29,48 @@ export function ChatProvider({ children }) {
 
         const sock = connectSocket(token);
         socketRef.current = sock;
+
+        const handleConnect = () => {
+            setSocketConnected(true);
+            sock.emit("get_online_users");
+        };
+
+        const handleDisconnect = () => {
+            setSocketConnected(false);
+        };
+
+        const handleOnlineUsers = (userIds) => {
+            setOnlineUsers(new Set((userIds || []).map(String)));
+        };
+
+        const handleUserOnline = ({ userId }) => {
+            if (!userId) return;
+            setOnlineUsers((prev) => {
+                const next = new Set(prev);
+                next.add(String(userId));
+                return next;
+            });
+        };
+
+        const handleUserOffline = ({ userId }) => {
+            if (!userId) return;
+            setOnlineUsers((prev) => {
+                if (!prev.has(String(userId))) return prev;
+                const next = new Set(prev);
+                next.delete(String(userId));
+                return next;
+            });
+        };
+
+        sock.on("connect", handleConnect);
+        sock.on("disconnect", handleDisconnect);
+        sock.on("online_users", handleOnlineUsers);
+        sock.on("user_online", handleUserOnline);
+        sock.on("user_offline", handleUserOffline);
+
+        if (sock.connected) {
+            handleConnect();
+        }
 
         // Listen for real-time messages
         sock.on("receive_message", (message) => {
@@ -73,6 +117,11 @@ export function ChatProvider({ children }) {
         });
 
         return () => {
+            sock.off("connect", handleConnect);
+            sock.off("disconnect", handleDisconnect);
+            sock.off("online_users", handleOnlineUsers);
+            sock.off("user_online", handleUserOnline);
+            sock.off("user_offline", handleUserOffline);
             sock.off("receive_message");
             sock.off("message_updated");
             sock.off("message_deleted");
@@ -80,6 +129,8 @@ export function ChatProvider({ children }) {
             sock.off("new_request");
             disconnectSocket();
             socketRef.current = null;
+            setSocketConnected(false);
+            setOnlineUsers(new Set());
         };
     }, [isAuthenticated]);
 
@@ -199,10 +250,19 @@ export function ChatProvider({ children }) {
         }
     }, [activeChat]);
 
+    const isUserOnline = useCallback(
+        (userId) => {
+            if (userId === undefined || userId === null) return false;
+            return onlineUsers.has(String(userId));
+        },
+        [onlineUsers]
+    );
+
     return (
         <ChatContext.Provider
             value={{
                 chats, setChats, activeChat, messages, requests, loadingMessages,
+                onlineUsers, socketConnected, isUserOnline,
                 switchChat, sendMessage, editMessage, deleteMessage,
                 loadMessages, loadChats, loadRequests,
                 sendRequest, acceptRequest, rejectRequest,

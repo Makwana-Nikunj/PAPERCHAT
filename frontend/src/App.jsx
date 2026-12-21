@@ -11,16 +11,20 @@ const AddUserPage = lazy(() => import("./pages/AddUserPage"));
 const ChatPage = lazy(() => import("./pages/ChatPage"));
 const VideoCallPage = lazy(() => import("./pages/VideoCallPage"));
 
+function LoadingScreen({ label = "Loading..." }) {
+  return (
+    <div className="h-full flex items-center justify-center flex-col gap-gutter-md bg-light-surface text-light-on-surface">
+      <div className="w-10 h-10 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
+      <span className="font-label text-label-md text-light-on-surface-variant">{label}</span>
+    </div>
+  );
+}
+
 function ProtectedRoute({ children }) {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12 }}>
-        <div className="pencil-loading" />
-        <span style={{ fontFamily: "var(--font-note)", fontSize: 16, color: "var(--color-pencil)" }}>opening notebook...</span>
-      </div>
-    );
+    return <LoadingScreen label="Loading your chats..." />;
   }
 
   return isAuthenticated ? children : <Navigate to="/login" replace />;
@@ -30,12 +34,7 @@ function PublicRoute({ children }) {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12 }}>
-        <div className="pencil-loading" />
-        <span style={{ fontFamily: "var(--font-note)", fontSize: 16, color: "var(--color-pencil)" }}>flipping pages...</span>
-      </div>
-    );
+    return <LoadingScreen label="Loading Chattly..." />;
   }
 
   return isAuthenticated ? <Navigate to="/home" replace /> : children;
@@ -43,12 +42,7 @@ function PublicRoute({ children }) {
 
 function App() {
   return (
-    <Suspense fallback={
-      <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12 }}>
-        <div className="pencil-loading" />
-        <span style={{ fontFamily: "var(--font-note)", fontSize: 16, color: "var(--color-pencil)" }}>loading page...</span>
-      </div>
-    }>
+    <Suspense fallback={<LoadingScreen label="Loading page..." />}>
       <Routes>
         <Route
           path="/"

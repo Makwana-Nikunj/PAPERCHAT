@@ -4,37 +4,52 @@ export default function LandingPage() {
     const navigate = useNavigate();
 
     return (
-        <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", position: "relative", overflow: "hidden" }}>
-            {/* Floating paper scraps */}
-            <div style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}>
-                <div className="anim-float" style={{ position: "absolute", top: "12%", left: "10%", width: 40, height: 40, background: "var(--color-crayon-yellow)", border: "2px solid var(--color-ink)", borderRadius: 6, opacity: 0.3, transform: "rotate(12deg)" }} />
-                <div className="anim-float" style={{ position: "absolute", top: "20%", right: "14%", width: 28, height: 28, background: "var(--color-crayon-pink)", border: "2px solid var(--color-ink)", borderRadius: 4, opacity: 0.25, animationDelay: "1.5s", transform: "rotate(-8deg)" }} />
-                <div className="anim-float" style={{ position: "absolute", bottom: "18%", left: "16%", width: 32, height: 32, background: "var(--color-crayon-green)", border: "2px solid var(--color-ink)", borderRadius: 5, opacity: 0.2, animationDelay: "3s", transform: "rotate(20deg)" }} />
-                <div className="anim-float" style={{ position: "absolute", top: "55%", right: "10%", width: 36, height: 36, background: "var(--color-crayon-purple)", border: "2px solid var(--color-ink)", borderRadius: 6, opacity: 0.2, animationDelay: "2s", transform: "rotate(-15deg)" }} />
+        <div className="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col">
+            {/* Chattly Teal Top Banner */}
+            <div className="w-full bg-light-primary-container text-light-on-primary pt-gutter-xl pb-24 px-gutter-xl">
+                <div className="max-w-md mx-auto flex items-center gap-gutter-sm">
+                    <img
+                        src="/chattly_logo.jpg"
+                        alt="Chattly logo"
+                        className="w-10 h-10 rounded-full object-cover shadow-sm shrink-0 bg-white"
+                    />
+                    <span className="font-headline text-headline-md tracking-tight">Chattly</span>
+                </div>
             </div>
 
-            {/* Main card */}
-            <div className="paper-card folded-corner anim-foldIn landing-card" style={{ position: "relative", zIndex: 10, textAlign: "center", padding: "56px 64px", transform: "rotate(-1deg)" }}>
-                {/* Washi tape at top */}
-                <div className="washi-tape" style={{ position: "absolute", top: -14, left: "50%", transform: "translateX(-50%) rotate(2deg)", width: 120, zIndex: 2 }} />
+            {/* Elevated Welcome Card */}
+            <main className="flex-1 flex flex-col items-center px-page-margin sm:px-gutter-xl -mt-16 pb-gutter-xl">
+                <div className="w-full max-w-md rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-lg p-gutter-xl flex flex-col items-center text-center gap-gutter-lg">
+                    <img
+                        src="/chattly_logo.jpg"
+                        alt="Chattly logo"
+                        className="w-20 h-20 rounded-full object-cover shadow-md border border-light-outline-variant/40 bg-white"
+                    />
 
-                <h1 style={{ fontFamily: "var(--font-brand)", fontSize: 56, fontWeight: 700, lineHeight: 1.1, marginBottom: 8, color: "var(--color-ink)" }}>
-                    PAPERCHAT
-                </h1>
-                <p style={{ fontFamily: "var(--font-note)", fontSize: 16, color: "var(--color-pencil)", marginBottom: 36, letterSpacing: 1 }}>
-                    pass notes to your friends
-                </p>
-                <button
-                    className="paper-btn paper-btn-primary"
-                    style={{ fontSize: 18, padding: "12px 48px", borderRadius: 20 }}
-                    onClick={() => navigate("/login")}
-                >
-                    Open Notebook
-                </button>
+                    <div className="flex flex-col gap-gutter-xs">
+                        <h1 className="font-headline text-headline-lg text-light-on-surface tracking-tight">
+                            Welcome to Chattly
+                        </h1>
+                        <p className="font-body text-body-md text-light-on-surface-variant">
+                            Fast, real-time messaging and video calls with your friends across desktop and mobile.
+                        </p>
+                    </div>
 
-                {/* Decorative tape at bottom */}
-                <div className="washi-tape-pink washi-tape" style={{ position: "absolute", bottom: -10, right: 20, width: 80, height: 22, transform: "rotate(-3deg)", zIndex: 2 }} />
-            </div>
+                    <button
+                        type="button"
+                        onClick={() => navigate("/login")}
+                        className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-11 rounded-full bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container transition-colors cursor-pointer"
+                    >
+                        <span className="font-label text-label-lg">Get Started</span>
+                        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
+                    </button>
+                </div>
+
+                <div className="mt-gutter-lg flex items-center gap-gutter-xs text-light-on-surface-variant">
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
+                    <span className="font-label text-label-sm">End-to-end encrypted</span>
+                </div>
+            </main>
         </div>
     );
 }
