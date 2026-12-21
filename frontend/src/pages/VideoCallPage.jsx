@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { useVideoCall } from "../context/useVideoCall";
+import { useDraggablePosition } from "../hooks/useDraggablePosition";
 
 function formatCallDuration(sec) {
     const m = Math.floor(sec / 60);
@@ -45,6 +46,12 @@ export default function VideoCallPage() {
     const remoteAudioRef = useRef(null);
     const [isBrowserPiP, setIsBrowserPiP] = useState(false);
     const [showAudioMenu, setShowAudioMenu] = useState(false);
+    const {
+        ref: localBoxRef,
+        isDragging: isLocalDragging,
+        style: localDragStyle,
+        dragProps: localDragProps,
+    } = useDraggablePosition({ margin: 12 });
 
     // Attach local stream
     useEffect(() => {
@@ -230,9 +237,20 @@ export default function VideoCallPage() {
                 )}
             </div>
 
-            {/* Local Video — In-page PiP (for Video Calls) */}
+            {/* Local Video — Draggable In-page PiP (for Video Calls) */}
             {!isVoiceCall && (
-                <div className={`call-local-container ${!isVideoEnabled ? "video-off" : ""}`}>
+                <div
+                    ref={localBoxRef}
+                    style={{
+                        ...localDragStyle,
+                        zIndex: isLocalDragging ? 30 : 15,
+                    }}
+                    {...localDragProps}
+                    title="Hold and drag to move"
+                    className={`call-local-container ${!isVideoEnabled ? "video-off" : ""} ${
+                        isLocalDragging ? "is-dragging" : ""
+                    }`}
+                >
                     {localStream ? (
                         <>
                             <video

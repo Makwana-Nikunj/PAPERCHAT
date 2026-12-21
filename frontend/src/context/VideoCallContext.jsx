@@ -481,8 +481,13 @@ export function VideoCallProvider({ children }) {
             setCallStatus("calling");
 
             try {
-                const sock = await ensureSocketReady();
+                // Acquire media immediately inside the user click handler so browser preserves user activation
                 const stream = await getMedia(normalizedType);
+                if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    return false;
+                }
+                const sock = await ensureSocketReady();
                 if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
                     stream.getTracks().forEach((t) => t.stop());
                     return false;

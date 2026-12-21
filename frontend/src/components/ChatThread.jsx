@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
+import { useVideoCall } from "../context/useVideoCall";
 import { uploadChatMedia, downloadMediaWithProgress } from "../services/api";
 import { MessageAttachments, MediaLightbox } from "./MediaAttachments";
 import EmojiPicker from "./EmojiPicker";
@@ -66,6 +67,7 @@ function MessageStatusTicks({ status, isDelivered, isRead }) {
 
 export default function ChatThread({ chat, onBack, showBackAlways = false, onStartCall, callStatus = "idle" }) {
     const { user } = useAuth();
+    const { setMediaPermissionHelp } = useVideoCall();
     const {
         chats,
         messages,
@@ -84,6 +86,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         emitTyping,
         muteChat,
         unmuteChat,
+        clearChat,
     } = useChat();
 
     const [input, setInput] = useState("");
@@ -99,6 +102,10 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const [highlightedId, setHighlightedId] = useState(null);
     const [pinnedIndex, setPinnedIndex] = useState(0);
     const [showMuteMenu, setShowMuteMenu] = useState(false);
+    const [showClearMenu, setShowClearMenu] = useState(false);
+    const [clearConfirmRange, setClearConfirmRange] = useState(null); // "hour" | "day" | "week" | "all" | null
+    const [clearingChat, setClearingChat] = useState(false);
+    const [swipeReply, setSwipeReply] = useState(null); // { msgId, offsetX }
     const [toast, setToast] = useState("");
 
     // Media & voice states (FR-44..FR-58)
@@ -122,6 +129,8 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const recordingTimerRef = useRef(null);
     const recordingSecondsRef = useRef(0);
     const recordingStreamRef = useRef(null);
+    const swipeGestureRef = useRef(null);
+    const suppressSwipeClickRef = useRef(false);
 
     const partnerOnline = isUserOnline(chat?.partner_id);
     const isPartnerTyping = Boolean(typingUsers[chat?.id]);
@@ -146,7 +155,11 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         setSelectedIds(new Set());
         setForwardIds(null);
         setPinnedIndex(0);
+        setShowMuteMenu(false);
+        setShowClearMenu(false);
+        setClearConfirmRange(null);
         setShowEmojiPicker(false);
+        setSwipeReply(null);
         setStagedFiles((prev) => {
             prev.forEach((f) => f.previewUrl && URL.revokeObjectURL(f.previewUrl));
             return [];
@@ -194,6 +207,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         const closeMenu = () => {
             setMenuState(null);
             setShowMuteMenu(false);
+            setShowClearMenu(false);
             setShowEmojiPicker(false);
         };
         window.addEventListener("click", closeMenu);
@@ -211,8 +225,104 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             if (recordingStreamRef.current) {
                 recordingStreamRef.current.getTracks().forEach((t) => t.stop());
             }
+            if (swipeGestureRef.current) {
+                window.removeEventListener("pointermove", swipeGestureRef.current.onMove);
+                window.removeEventListener("pointerup", swipeGestureRef.current.onEnd);
+                window.removeEventListener("pointercancel", swipeGestureRef.current.onEnd);
+                swipeGestureRef.current = null;
+            }
         };
     }, [chat?.id, emitTyping]);
+
+    const SWIPE_REPLY_THRESHOLD = 48;
+
+    const handleMessagePointerDown = (e, msg) => {
+        if (selectionMode || editingId === msg.id || msg.deleted_for_everyone) return;
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        if (e.target?.closest?.("button, a, input, audio, video, form, [data-no-swipe='true']")) return;
+
+        if (swipeGestureRef.current) {
+            window.removeEventListener("pointermove", swipeGestureRef.current.onMove);
+            window.removeEventListener("pointerup", swipeGestureRef.current.onEnd);
+            window.removeEventListener("pointercancel", swipeGestureRef.current.onEnd);
+        }
+
+        const gesture = {
+            pointerId: e.pointerId,
+            msg,
+            startX: e.clientX,
+            startY: e.clientY,
+            active: false,
+            cancelled: false,
+            lastOffset: 0,
+            hapticFired: false,
+            onMove: null,
+            onEnd: null,
+        };
+
+        const cleanup = () => {
+            window.removeEventListener("pointermove", gesture.onMove);
+            window.removeEventListener("pointerup", gesture.onEnd);
+            window.removeEventListener("pointercancel", gesture.onEnd);
+            if (swipeGestureRef.current === gesture) {
+                swipeGestureRef.current = null;
+            }
+        };
+
+        gesture.onMove = (moveEvent) => {
+            if (moveEvent.pointerId !== gesture.pointerId || gesture.cancelled) return;
+            const dx = moveEvent.clientX - gesture.startX;
+            const dy = moveEvent.clientY - gesture.startY;
+
+            if (!gesture.active) {
+                if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+                    gesture.cancelled = true;
+                    cleanup();
+                    return;
+                }
+                if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+                gesture.active = true;
+                window.getSelection?.()?.removeAllRanges?.();
+            }
+
+            moveEvent.preventDefault();
+            const sign = dx >= 0 ? 1 : -1;
+            const absDx = Math.abs(dx);
+            const damped = absDx <= 52 ? absDx : 52 + (absDx - 52) * 0.35;
+            const clampedOffset = sign * Math.min(72, Math.round(damped));
+            gesture.lastOffset = clampedOffset;
+
+            if (!gesture.hapticFired && Math.abs(clampedOffset) >= SWIPE_REPLY_THRESHOLD) {
+                gesture.hapticFired = true;
+                navigator.vibrate?.(12);
+            }
+
+            setSwipeReply({ msgId: gesture.msg.id, offsetX: clampedOffset });
+        };
+
+        gesture.onEnd = (endEvent) => {
+            if (endEvent.pointerId !== gesture.pointerId) return;
+            cleanup();
+            if (gesture.active) {
+                suppressSwipeClickRef.current = true;
+                setTimeout(() => {
+                    suppressSwipeClickRef.current = false;
+                }, 80);
+
+                if (Math.abs(gesture.lastOffset) >= SWIPE_REPLY_THRESHOLD) {
+                    setReplyingTo(gesture.msg);
+                    setMenuState(null);
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                }
+            }
+            setSwipeReply(null);
+        };
+
+        swipeGestureRef.current = gesture;
+        window.addEventListener("pointermove", gesture.onMove, { passive: false });
+        window.addEventListener("pointerup", gesture.onEnd);
+        window.addEventListener("pointercancel", gesture.onEnd);
+    };
 
     const showToast = (msg) => {
         setToast(msg);
@@ -386,7 +496,27 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                 recordingSecondsRef.current += 1;
                 setRecordingSeconds(recordingSecondsRef.current);
             }, 1000);
-        } catch {
+        } catch (err) {
+            let micState = "unknown";
+            try {
+                if (navigator.permissions?.query) {
+                    const mp = await navigator.permissions.query({ name: "microphone" });
+                    micState = mp.state;
+                }
+            } catch {
+                // ignore
+            }
+            setMediaPermissionHelp({
+                message:
+                    err?.name === "NotAllowedError" || micState === "denied"
+                        ? "Microphone access is blocked in your browser."
+                        : err?.message || "Could not access microphone.",
+                errorName: err?.name || "NotAllowedError",
+                micState,
+                camState: "unknown",
+                isSecure: window.isSecureContext,
+                callType: "voice",
+            });
             showToast("Microphone permission denied");
         }
     };
@@ -688,6 +818,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                             title={chat.is_muted ? "Muted (click to unmute)" : "Mute notifications"}
                             onClick={(e) => {
                                 e.stopPropagation();
+                                setShowClearMenu(false);
                                 if (chat.is_muted) {
                                     unmuteChat(chat.id);
                                     showToast("Conversation unmuted");
@@ -749,6 +880,56 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                     >
                         <span className="material-symbols-outlined text-[20px]" aria-hidden="true">checklist</span>
                     </button>
+
+                    <div className="relative">
+                        <button
+                            type="button"
+                            aria-label="Clear chat"
+                            title="Clear chat"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setShowMuteMenu(false);
+                                setShowClearMenu((prev) => !prev);
+                            }}
+                            className={`inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full transition-colors cursor-pointer ${
+                                showClearMenu
+                                    ? "bg-light-on-primary/20 md:bg-light-surface-container-high"
+                                    : "hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high"
+                            }`}
+                        >
+                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">delete_sweep</span>
+                        </button>
+                        {showClearMenu && (
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute right-0 top-11 z-40 w-48 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-lg py-1"
+                            >
+                                <div className="px-3 py-1.5 text-[11px] font-label uppercase tracking-wide text-light-on-surface-variant border-b border-light-outline-variant/40">
+                                    Clear chat
+                                </div>
+                                {[
+                                    { key: "hour", label: "Last hour" },
+                                    { key: "day", label: "Last 24 hours" },
+                                    { key: "week", label: "Last 7 days" },
+                                    { key: "all", label: "All time", danger: true },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() => {
+                                            setShowClearMenu(false);
+                                            setClearConfirmRange(opt.key);
+                                        }}
+                                        className={`w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low cursor-pointer flex items-center justify-between ${
+                                            opt.danger ? "text-light-error" : "text-light-on-surface"
+                                        }`}
+                                    >
+                                        <span>{opt.label}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                     {onStartCall && (
                         <>
                             <button
@@ -812,7 +993,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             )}
 
             {/* Message List */}
-            <div ref={messagesContainerRef} className="flex-1 min-h-0 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto overscroll-contain">
+            <div ref={messagesContainerRef} className="flex-1 min-h-0 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto overflow-x-hidden overscroll-contain">
                 {loadingMessages ? (
                     <div className="flex-1 flex items-center justify-center">
                         <div className="w-8 h-8 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
@@ -833,6 +1014,9 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                         const groupedReactions = groupReactions(msg.reactions);
                         const isSelected = selectedIds.has(msg.id);
                         const isHighlighted = highlightedId === msg.id;
+                        const activeSwipeOffset = swipeReply?.msgId === msg.id ? swipeReply.offsetX : 0;
+                        const swipeReady = Math.abs(activeSwipeOffset) >= SWIPE_REPLY_THRESHOLD;
+                        const swipeProgress = Math.min(1, Math.abs(activeSwipeOffset) / SWIPE_REPLY_THRESHOLD);
 
                         return (
                             <div key={msg.id} className="flex flex-col gap-gutter-xs">
@@ -848,15 +1032,43 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                     ref={(el) => {
                                         if (el) messageRefs.current[msg.id] = el;
                                     }}
+                                    onPointerDown={(e) => handleMessagePointerDown(e, msg)}
+                                    onClickCapture={(e) => {
+                                        if (suppressSwipeClickRef.current) {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            suppressSwipeClickRef.current = false;
+                                        }
+                                    }}
                                     onClick={() => {
                                         if (selectionMode) toggleSelectId(msg.id);
                                     }}
-                                    className={`group flex items-center gap-gutter-sm rounded-lg transition-colors px-1 py-0.5 ${
+                                    style={{ touchAction: "pan-y" }}
+                                    className={`relative group flex items-center gap-gutter-sm rounded-lg transition-colors px-1 py-0.5 ${
                                         selectionMode ? "cursor-pointer" : ""
                                     } ${isSelected ? "bg-accent-soft/60" : ""} ${
                                         isHighlighted ? "ring-2 ring-light-primary bg-accent-soft/50" : ""
                                     }`}
                                 >
+                                    {activeSwipeOffset !== 0 && (
+                                        <div
+                                            aria-hidden="true"
+                                            style={{
+                                                opacity: swipeProgress,
+                                                transform: `translateY(-50%) scale(${0.75 + swipeProgress * 0.25})`,
+                                            }}
+                                            className={`pointer-events-none absolute top-1/2 z-0 w-8 h-8 rounded-full flex items-center justify-center shadow-sm transition-colors ${
+                                                activeSwipeOffset > 0 ? "left-2" : "right-2"
+                                            } ${
+                                                swipeReady
+                                                    ? "bg-light-primary text-light-on-primary"
+                                                    : "bg-light-surface-container-lowest text-light-on-surface-variant"
+                                            }`}
+                                        >
+                                            <span className="material-symbols-outlined text-[18px]">reply</span>
+                                        </div>
+                                    )}
+
                                     {selectionMode && (
                                         <input
                                             type="checkbox"
@@ -869,7 +1081,11 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                     )}
 
                                     <div
-                                        className={`flex flex-col flex-1 ${
+                                        style={{
+                                            transform: activeSwipeOffset ? `translateX(${activeSwipeOffset}px)` : undefined,
+                                            transition: activeSwipeOffset ? "none" : "transform 180ms ease-out",
+                                        }}
+                                        className={`relative z-[1] flex flex-col flex-1 ${
                                             isOwn ? "items-end" : "items-start"
                                         } min-w-0`}
                                     >
@@ -1573,6 +1789,76 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                 <span className="material-symbols-outlined text-[16px]" aria-hidden="true">send</span>
                                 <span>Forward ({forwardTargetIds.size})</span>
                             </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Clear Chat Confirmation Modal */}
+            {clearConfirmRange && (
+                <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-gutter-md">
+                    <div className="w-full max-w-sm rounded-xl bg-light-surface-container-lowest border border-light-outline-variant shadow-xl overflow-hidden flex flex-col">
+                        <div className="px-gutter-lg py-gutter-md bg-light-primary-container text-light-on-primary flex items-center justify-between">
+                            <h2 className="font-headline text-headline-md">Clear chat?</h2>
+                            <button
+                                type="button"
+                                aria-label="Close clear chat dialog"
+                                onClick={() => setClearConfirmRange(null)}
+                                className="inline-flex items-center justify-center w-8 h-8 rounded-full hover:bg-light-on-primary/10 cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+                            </button>
+                        </div>
+                        <div className="p-gutter-lg flex flex-col gap-gutter-md">
+                            <p className="font-body text-body-md text-light-on-surface">
+                                Clear messages from{" "}
+                                <strong>
+                                    {clearConfirmRange === "hour"
+                                        ? "the last hour"
+                                        : clearConfirmRange === "day"
+                                          ? "the last 24 hours"
+                                          : clearConfirmRange === "week"
+                                            ? "the last 7 days"
+                                            : "all time"}
+                                </strong>
+                                ? This clears messages only for you.
+                            </p>
+                            <div className="flex items-center justify-end gap-gutter-sm">
+                                <button
+                                    type="button"
+                                    disabled={clearingChat}
+                                    onClick={() => setClearConfirmRange(null)}
+                                    className="px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface font-label text-label-md cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={clearingChat}
+                                    onClick={async () => {
+                                        if (!chat?.id) return;
+                                        const range = clearConfirmRange;
+                                        setClearingChat(true);
+                                        try {
+                                            const result = await clearChat(chat.id, range);
+                                            const count = result?.count ?? 0;
+                                            setClearConfirmRange(null);
+                                            showToast(
+                                                count > 0
+                                                    ? `Cleared ${count} message${count > 1 ? "s" : ""}`
+                                                    : "No messages in that timeframe"
+                                            );
+                                        } catch (err) {
+                                            showToast(err?.message || "Failed to clear chat");
+                                        } finally {
+                                            setClearingChat(false);
+                                        }
+                                    }}
+                                    className="px-gutter-lg py-gutter-sm rounded-full bg-light-error text-light-on-error font-label text-label-md hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                >
+                                    {clearingChat ? "Clearing..." : "Clear"}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>

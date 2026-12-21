@@ -574,6 +574,21 @@ export function ChatProvider({ children }) {
         [activeChat]
     );
 
+    const clearChat = useCallback(
+        async (chatId, range = "all") => {
+            if (!chatId) return { clearedIds: [], count: 0, range };
+            const res = await api.post(`/chats/${chatId}/clear`, { range });
+            const clearedIds = res.data?.clearedIds || [];
+            if (clearedIds.length > 0 && Number(activeChat?.id) === Number(chatId)) {
+                const idSet = new Set(clearedIds.map(Number));
+                setMessages((prev) => prev.filter((m) => !idSet.has(Number(m.id))));
+            }
+            await loadChats();
+            return res.data || { clearedIds, count: clearedIds.length, range };
+        },
+        [activeChat?.id, loadChats]
+    );
+
     const isUserOnline = useCallback(
         (userId) => {
             if (userId === undefined || userId === null) return false;
@@ -674,6 +689,7 @@ export function ChatProvider({ children }) {
                 rejectRequest,
                 addChat,
                 removeChat,
+                clearChat,
             }}
         >
             {children}

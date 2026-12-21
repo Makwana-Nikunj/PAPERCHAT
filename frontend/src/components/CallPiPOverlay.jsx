@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useVideoCall } from "../context/useVideoCall";
+import { useDraggablePosition } from "../hooks/useDraggablePosition";
 
 function formatDuration(sec) {
     const m = Math.floor(sec / 60);
@@ -29,6 +30,7 @@ export default function CallPiPOverlay() {
 
     const videoRef = useRef(null);
     const audioRef = useRef(null);
+    const { ref: pipRef, isDragging, style: dragStyle, dragProps } = useDraggablePosition({ margin: 10 });
 
     const isOnCallRoute = location.pathname.startsWith("/call/");
     const shouldRender = callStatus !== "idle" && callStatus !== "ringing" && !isOnCallRoute;
@@ -49,7 +51,14 @@ export default function CallPiPOverlay() {
     const statusText = callStatus === "active" ? formatDuration(callDuration) : callStatus;
 
     return (
-        <div className="fixed bottom-20 right-4 z-50 w-60 rounded-xl bg-dark-surface-container text-dark-on-surface border border-white/15 shadow-2xl overflow-hidden flex flex-col">
+        <div
+            ref={pipRef}
+            style={dragStyle}
+            {...dragProps}
+            className={`fixed bottom-20 right-4 z-50 w-60 rounded-xl bg-dark-surface-container text-dark-on-surface border shadow-2xl overflow-hidden flex flex-col ${
+                isDragging ? "border-whatsapp-bright scale-[1.03] shadow-2xl" : "border-white/15"
+            }`}
+        >
             {callType === "voice" && <audio ref={audioRef} autoPlay playsInline />}
 
             {callType === "video" && remoteStream ? (

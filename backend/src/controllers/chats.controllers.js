@@ -2,6 +2,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
+import { getIO } from "../sockets/chat.sockets.js";
 
 const getUserChats = asyncHandler(async (req, res) => {
     const userId = req.user?.id;
@@ -114,4 +115,62 @@ const deleteChat = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, {}, "Chat deleted successfully"));
 });
 
-export { getUserChats, deleteChat };
+const clearChat = asyncHandler(async (req, res) => {
+    const { chatId } = req.params || {};
+    const { range = "all" } = req.body || {};
+    const userId = req.user?.id;
+
+    if (!chatId) {
+        throw new ApiError(400, "Chat ID is required");
+    }
+
+    const allowedRanges = new Set(["hour", "day", "week", "all"]);
+    if (!allowedRanges.has(range)) {
+        throw new ApiError(400, "Invalid clear range. Use hour, day, week, or all");
+    }
+
+    const chat = await sql`
+        SELECT id, user1_id, user2_id FROM chats WHERE id = ${chatId}
+    `;
+    if (chat.length === 0) {
+        throw new ApiError(404, "Chat not found");
+    }
+    const isParticipant = chat[0].user1_id === userId || chat[0].user2_id === userId;
+    if (!isParticipant) {
+        throw new ApiError(403, "You are not authorized to clear this chat");
+    }
+
+    let cutoffDate = null;
+    const now = Date.now();
+    if (range === "hour") cutoffDate = new Date(now - 60 * 60 * 1000);
+    else if (range === "day") cutoffDate = new Date(now - 24 * 60 * 60 * 1000);
+    else if (range === "week") cutoffDate = new Date(now - 7 * 24 * 60 * 60 * 1000);
+
+    const updated = cutoffDate
+        ? await sql`
+            UPDATE messages m
+            SET deleted_for = array_append(COALESCE(m.deleted_for, '{}'), ${userId})
+            WHERE m.chat_id = ${chatId}
+              AND m.created_at >= ${cutoffDate}
+              AND NOT (${userId} = ANY(COALESCE(m.deleted_for, '{}')))
+            RETURNING m.id
+        `
+        : await sql`
+            UPDATE messages m
+            SET deleted_for = array_append(COALESCE(m.deleted_for, '{}'), ${userId})
+            WHERE m.chat_id = ${chatId}
+              AND NOT (${userId} = ANY(COALESCE(m.deleted_for, '{}')))
+            RETURNING m.id
+        `;
+
+    const clearedIds = updated.map((r) => r.id);
+    if (clearedIds.length > 0) {
+        getIO()?.to(String(userId)).emit("messages_deleted_for_me", { messageIds: clearedIds });
+    }
+
+    return res
+        .status(200)
+        .json(new ApiResponse(200, { clearedIds, count: clearedIds.length, range }, "Chat cleared successfully"));
+});
+
+export { getUserChats, deleteChat, clearChat };

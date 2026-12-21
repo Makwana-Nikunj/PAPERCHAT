@@ -344,22 +344,40 @@ body,
 
 .call-local-container {
     position: absolute;
-    top: 20px;
-    right: 20px;
-    width: 160px;
-    height: 220px;
+    top: 76px;
+    right: 16px;
+    width: 132px;
+    height: 184px;
     border-radius: 16px;
     border: 2px solid rgba(255, 255, 255, 0.25);
     overflow: hidden;
-    z-index: 10;
+    z-index: 15;
     background: #1C211F;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-    transition: all 0.2s ease;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
 }
 
-.call-local-container:hover {
+@media (min-width: 768px) {
+    .call-local-container {
+        top: 84px;
+        right: 20px;
+        width: 160px;
+        height: 220px;
+    }
+}
+
+.call-local-container:hover,
+.call-local-container.is-dragging {
     border-color: #25D366;
     transform: scale(1.03);
+}
+
+.call-local-container.is-dragging {
+    cursor: grabbing;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
 }
 
 .call-local-video {
