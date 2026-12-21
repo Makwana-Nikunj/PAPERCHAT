@@ -21,6 +21,16 @@ const sendRequest = asyncHandler(async (req, res) => {
     if (receiver.length === 0) {
         throw new ApiError(404, "Receiver not found");
     }
+    // Check if users are already connected in a chat
+    const existingChat = await sql`
+        SELECT id FROM chats
+        WHERE (user1_id = ${senderId} AND user2_id = ${receiverId})
+           OR (user1_id = ${receiverId} AND user2_id = ${senderId})
+    `;
+    if (existingChat.length > 0) {
+        throw new ApiError(409, "You are already connected with this user");
+    }
+
     // Check if request already exists
     const existingRequest = await sql`
         SELECT id FROM chat_requests 
@@ -95,12 +105,20 @@ const acceptRequest = asyncHandler(async (req, res) => {
     const senderId = request[0].sender_id;
     const receiverId = request[0].receiver_id;
 
-    // Create chat between sender and receiver
-    const newChat = await sql`
-        INSERT INTO chats (user1_id, user2_id)
-        VALUES (${senderId}, ${receiverId})
-        RETURNING id, user1_id, user2_id, created_at
+    // Create chat between sender and receiver (avoid duplicate if already exists)
+    let newChat = await sql`
+        SELECT id, user1_id, user2_id, created_at FROM chats
+        WHERE (user1_id = ${senderId} AND user2_id = ${receiverId})
+           OR (user1_id = ${receiverId} AND user2_id = ${senderId})
     `;
+
+    if (newChat.length === 0) {
+        newChat = await sql`
+            INSERT INTO chats (user1_id, user2_id)
+            VALUES (${senderId}, ${receiverId})
+            RETURNING id, user1_id, user2_id, created_at
+        `;
+    }
 
     // Delete request
     await sql`

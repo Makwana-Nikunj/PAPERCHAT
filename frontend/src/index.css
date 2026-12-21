@@ -173,6 +173,15 @@ body,
 #root {
     height: 100%;
     height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
+.app-viewport-shell {
+    height: 100%;
+    height: 100dvh;
+    height: var(--vvh, 100dvh);
+    overflow: hidden;
 }
 
 .material-symbols-outlined {

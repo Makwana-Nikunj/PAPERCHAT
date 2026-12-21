@@ -48,7 +48,7 @@ export default function LoginPage() {
     };
 
     return (
-        <div className="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col overflow-y-auto">
+        <div className="h-full bg-light-surface text-light-on-surface font-body antialiased flex flex-col overflow-y-auto">
             {/* Chattly Teal Top Banner */}
             <div className="w-full bg-light-primary-container text-light-on-primary pt-gutter-xl pb-20 sm:pb-24 px-page-margin sm:px-gutter-xl shrink-0">
                 <div className="max-w-md mx-auto flex items-center gap-gutter-sm">

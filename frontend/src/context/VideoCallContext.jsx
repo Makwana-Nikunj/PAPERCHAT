@@ -26,17 +26,19 @@ function buildIceServers() {
 }
 
 export function VideoCallProvider({ children }) {
-    const { isAuthenticated } = useAuth();
+    const { isAuthenticated, user } = useAuth();
     const { preferences, notifyIncomingCall, notifyMissedCall } = useNotifications();
     const notifyIncomingRef = useRef(notifyIncomingCall);
     const notifyMissedRef = useRef(notifyMissedCall);
     const prefsRef = useRef(preferences);
+    const userRef = useRef(user);
 
     useEffect(() => {
         notifyIncomingRef.current = notifyIncomingCall;
         notifyMissedRef.current = notifyMissedCall;
         prefsRef.current = preferences;
-    }, [notifyIncomingCall, notifyMissedCall, preferences]);
+        userRef.current = user;
+    }, [notifyIncomingCall, notifyMissedCall, preferences, user]);
 
     // Reactively discover the socket
     const [socket, setSocket] = useState(null);
@@ -80,6 +82,11 @@ export function VideoCallProvider({ children }) {
     const [callDuration, setCallDuration] = useState(0);
     const [connectionQuality, setConnectionQuality] = useState({ label: "Good", level: 3, rttMs: null });
     const [missedCallNotice, setMissedCallNotice] = useState(null);
+    const [callError, setCallError] = useState(null);
+    const [acceptingCall, setAcceptingCall] = useState(false);
+    const [activeCallChatId, setActiveCallChatId] = useState(null);
+    const isAcceptingCallRef = useRef(false);
+    const callAttemptIdRef = useRef(0);
 
     // Media & device controls
     const [isVideoEnabled, setIsVideoEnabled] = useState(true);
@@ -204,30 +211,80 @@ export function VideoCallProvider({ children }) {
         setFacingMode("user");
         facingModeRef.current = "user";
         chatIdRef.current = null;
+        callAttemptIdRef.current += 1;
+        setActiveCallChatId(null);
+        isAcceptingCallRef.current = false;
+        setAcceptingCall(false);
         setIncomingCall(null);
     }, [stopTimers]);
 
+    // Ensure Socket.IO is connected (recovering if mobile browser paused WS during permission sheet)
+    const ensureSocketReady = useCallback(() => {
+        const sock = socketRef.current || getSocket();
+        if (!sock) {
+            return Promise.reject(new Error("Not connected to server"));
+        }
+        socketRef.current = sock;
+        if (sock.connected) {
+            return Promise.resolve(sock);
+        }
+        return new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                sock.off("connect", onConnect);
+                reject(new Error("Connection lost. Please check your network and try again."));
+            }, 6000);
+            const onConnect = () => {
+                clearTimeout(timeout);
+                sock.off("connect", onConnect);
+                resolve(sock);
+            };
+            sock.on("connect", onConnect);
+            sock.connect();
+        });
+    }, []);
+
     // -----------------------
-    // Get Camera + Mic (respects voice vs video call)
+    // Get Camera + Mic (respects voice vs video call, with constraint fallbacks)
     // -----------------------
     const getMedia = useCallback(
         async (type = "video") => {
+            if (!navigator.mediaDevices?.getUserMedia) {
+                throw new Error("Camera & microphone access requires HTTPS or localhost.");
+            }
             const wantVideo = type === "video";
+            let stream = null;
+            let actualVideo = wantVideo;
+
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
+                stream = await navigator.mediaDevices.getUserMedia({
                     audio: true,
                     video: wantVideo ? { facingMode: facingModeRef.current } : false,
                 });
-                setLocalStream(stream);
-                localStreamRef.current = stream;
-                setIsVideoEnabled(wantVideo);
-                setIsAudioEnabled(true);
-                refreshDevices();
-                return stream;
             } catch (err) {
-                console.error("Failed to get media:", err);
-                throw err;
+                if (wantVideo && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
+                    // Retry without facingMode constraint
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+                    } catch (fallbackErr) {
+                        // Fall back to audio-only if camera is busy/missing but user allowed mic
+                        if (fallbackErr.name === "NotFoundError" || fallbackErr.name === "NotReadableError") {
+                            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                            actualVideo = false;
+                        } else {
+                            throw fallbackErr;
+                        }
+                    }
+                } else {
+                    throw err;
+                }
             }
+
+            setLocalStream(stream);
+            localStreamRef.current = stream;
+            setIsVideoEnabled(actualVideo && stream.getVideoTracks().length > 0);
+            setIsAudioEnabled(stream.getAudioTracks().length > 0);
+            refreshDevices();
+            return stream;
         },
         [refreshDevices]
     );
@@ -381,24 +438,45 @@ export function VideoCallProvider({ children }) {
     }, [startDurationTimer, startStatsPolling, triggerIceRestart]);
 
     // -----------------------
-    // Start Call (Caller — voice or video)
+    // Start Call (Caller — acquires media BEFORE ringing partner)
     // -----------------------
-    const startCall = useCallback((chatId, type = "video", partnerMeta = null) => {
-        const sock = socketRef.current;
-        if (!sock) {
-            console.error("Cannot start call: socket not connected");
-            return;
-        }
-        const normalizedType = type === "voice" ? "voice" : "video";
-        chatIdRef.current = chatId;
-        isInitiatorRef.current = true;
-        callTypeRef.current = normalizedType;
-        setCallType(normalizedType);
-        setCallPartner(partnerMeta);
-        setCallDuration(0);
-        setCallStatus("calling");
-        sock.emit("call_user", { chatId, callType: normalizedType });
-    }, []);
+    const startCall = useCallback(
+        async (chatId, type = "video", partnerMeta = null) => {
+            const normalizedType = type === "voice" ? "voice" : "video";
+            const attemptId = ++callAttemptIdRef.current;
+            setCallError(null);
+            chatIdRef.current = chatId;
+            setActiveCallChatId(chatId);
+            isInitiatorRef.current = true;
+            callTypeRef.current = normalizedType;
+            setCallType(normalizedType);
+            setCallPartner(partnerMeta);
+            setCallDuration(0);
+            setCallStatus("calling");
+
+            try {
+                const sock = await ensureSocketReady();
+                const stream = await getMedia(normalizedType);
+                if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    return false;
+                }
+                sock.emit("join_chat", chatId);
+                sock.emit("call_user", { chatId, callType: normalizedType });
+                return true;
+            } catch (err) {
+                console.error("Cannot start call:", err);
+                const msg =
+                    err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
+                        ? "Microphone/camera permission denied. Please allow access and try again."
+                        : err?.message || "Could not start call.";
+                setCallError(msg);
+                cleanupCall();
+                return false;
+            }
+        },
+        [ensureSocketReady, getMedia, cleanupCall]
+    );
 
     // -----------------------
     // Caller creates WebRTC offer after callee accepts
@@ -406,7 +484,7 @@ export function VideoCallProvider({ children }) {
     const initiateWebRTC = useCallback(async () => {
         try {
             setCallStatus("connecting");
-            const stream = await getMedia(callTypeRef.current);
+            const stream = localStreamRef.current || (await getMedia(callTypeRef.current));
             const peer = createPeer();
 
             stream.getTracks().forEach((track) => {
@@ -416,32 +494,41 @@ export function VideoCallProvider({ children }) {
             const offer = await peer.createOffer();
             await peer.setLocalDescription(offer);
 
-            const sock = socketRef.current;
-            if (sock) {
-                sock.emit("webrtc_offer", {
-                    chatId: chatIdRef.current,
-                    offer: peer.localDescription,
-                });
-            }
+            const sock = await ensureSocketReady();
+            sock.emit("webrtc_offer", {
+                chatId: chatIdRef.current,
+                offer: peer.localDescription,
+            });
 
             setCallActive(true);
         } catch (err) {
             console.error("Error in initiateWebRTC:", err);
+            const currentChatId = chatIdRef.current;
+            const sock = socketRef.current || getSocket();
+            if (currentChatId && sock?.connected) {
+                sock.emit("end_call", { chatId: currentChatId });
+            }
+            setCallError(err?.message || "Failed to connect call.");
             cleanupCall();
         }
-    }, [getMedia, createPeer, cleanupCall]);
+    }, [getMedia, createPeer, ensureSocketReady, cleanupCall]);
 
     // -----------------------
-    // Accept Call (Callee)
+    // Accept Call (Callee) — acquires media & ensures socket BEFORE notifying caller
     // -----------------------
     const acceptCall = useCallback(async () => {
-        if (!incomingCall) return;
-        const sock = socketRef.current;
-        if (!sock) return;
+        if (!incomingCall || isAcceptingCallRef.current) return false;
+        isAcceptingCallRef.current = true;
+        setAcceptingCall(true);
+        setCallError(null);
+
+        const targetChatId = incomingCall.chatId;
+        const type = incomingCall.callType === "voice" ? "voice" : "video";
+        const attemptId = ++callAttemptIdRef.current;
 
         try {
-            const type = incomingCall.callType === "voice" ? "voice" : "video";
-            chatIdRef.current = incomingCall.chatId;
+            chatIdRef.current = targetChatId;
+            setActiveCallChatId(targetChatId);
             isInitiatorRef.current = false;
             callTypeRef.current = type;
             setCallType(type);
@@ -452,22 +539,58 @@ export function VideoCallProvider({ children }) {
             setCallDuration(0);
             setCallStatus("connecting");
 
+            // 1. Acquire camera/mic permission while still on incoming call UI
             const stream = await getMedia(type);
-            const peer = createPeer();
+            if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
+                stream.getTracks().forEach((t) => t.stop());
+                isAcceptingCallRef.current = false;
+                setAcceptingCall(false);
+                return false;
+            }
 
+            // 2. Ensure socket is connected (in case OS permission sheet paused WS)
+            const sock = await ensureSocketReady();
+            if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
+                stream.getTracks().forEach((t) => t.stop());
+                isAcceptingCallRef.current = false;
+                setAcceptingCall(false);
+                return false;
+            }
+
+            // 3. Create peer & attach local tracks BEFORE emitting call_accepted
+            const peer = createPeer();
             stream.getTracks().forEach((track) => {
                 peer.addTrack(track, stream);
             });
 
-            sock.emit("call_accepted", { chatId: incomingCall.chatId });
+            sock.emit("join_chat", targetChatId);
+            sock.emit("call_accepted", { chatId: targetChatId });
 
             setIncomingCall(null);
             setCallActive(true);
+            isAcceptingCallRef.current = false;
+            setAcceptingCall(false);
+            return true;
         } catch (err) {
             console.error("Error accepting call:", err);
+            const msg =
+                err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
+                    ? "Camera/microphone permission denied. Call cancelled."
+                    : err?.message || "Could not connect call.";
+            setCallError(msg);
+
+            // Always notify caller so their device stops dialing!
+            try {
+                const sock = await ensureSocketReady();
+                sock.emit("call_rejected", { chatId: targetChatId, reason: "media_error" });
+            } catch {
+                // ignore if offline
+            }
+
             cleanupCall();
+            return false;
         }
-    }, [incomingCall, getMedia, createPeer, cleanupCall]);
+    }, [incomingCall, getMedia, ensureSocketReady, createPeer, cleanupCall]);
 
     // -----------------------
     // Reject Call
@@ -603,7 +726,11 @@ export function VideoCallProvider({ children }) {
     useEffect(() => {
         if (!socket) return;
 
+        const isFromSelf = (from) =>
+            from !== undefined && from !== null && userRef.current?.id !== undefined && Number(from) === Number(userRef.current.id);
+
         const onIncomingCall = ({ from, chatId, callType: type = "video" }) => {
+            if (isFromSelf(from)) return;
             const normalizedType = type === "voice" ? "voice" : "video";
             setIncomingCall({
                 chatId,
@@ -621,15 +748,23 @@ export function VideoCallProvider({ children }) {
             setCallStatus((prev) => (prev === "calling" ? "ringing" : prev));
         };
 
-        const onCallAccepted = () => {
+        const onCallAccepted = ({ from } = {}) => {
+            if (isFromSelf(from)) return;
             initiateWebRTCRef.current();
         };
 
-        const onCallRejected = () => {
+        const onCallRejected = (payload) => {
+            if (isFromSelf(payload?.from)) return;
+            if (payload?.reason === "media_error") {
+                setCallError("Partner could not access camera or microphone.");
+            } else {
+                setCallError("Call declined.");
+            }
             cleanupCall();
         };
 
-        const onCallMissed = ({ chatId, callType: type }) => {
+        const onCallMissed = ({ chatId, callType: type, from }) => {
+            if (isFromSelf(from)) return;
             const normalizedType = type || "video";
             setMissedCallNotice({
                 chatId,
@@ -640,17 +775,20 @@ export function VideoCallProvider({ children }) {
             cleanupCall();
         };
 
-        const onPeerReconnecting = () => {
+        const onPeerReconnecting = ({ userId } = {}) => {
+            if (isFromSelf(userId)) return;
             setCallStatus("reconnecting");
         };
 
-        const onPeerReconnected = () => {
+        const onPeerReconnected = ({ userId } = {}) => {
+            if (isFromSelf(userId)) return;
             if (isInitiatorRef.current) {
                 triggerIceRestart();
             }
         };
 
-        const onWebrtcOffer = async ({ offer, chatId }) => {
+        const onWebrtcOffer = async ({ from, offer, chatId }) => {
+            if (isFromSelf(from)) return;
             const peer = peerRef.current;
             if (!peer) return;
             try {
@@ -680,7 +818,8 @@ export function VideoCallProvider({ children }) {
             }
         };
 
-        const onWebrtcAnswer = async ({ answer }) => {
+        const onWebrtcAnswer = async ({ from, answer }) => {
+            if (isFromSelf(from)) return;
             const peer = peerRef.current;
             if (!peer) return;
             try {
@@ -699,7 +838,8 @@ export function VideoCallProvider({ children }) {
             }
         };
 
-        const onIceCandidate = async ({ candidate }) => {
+        const onIceCandidate = async ({ from, candidate }) => {
+            if (isFromSelf(from)) return;
             const peer = peerRef.current;
             if (!peer) return;
             if (!peer.remoteDescription || !peer.remoteDescription.type) {
@@ -713,7 +853,8 @@ export function VideoCallProvider({ children }) {
             }
         };
 
-        const onCallEnded = () => {
+        const onCallEnded = ({ from } = {}) => {
+            if (isFromSelf(from)) return;
             cleanupCall();
         };
 
@@ -778,6 +919,10 @@ export function VideoCallProvider({ children }) {
                 connectionQuality,
                 missedCallNotice,
                 setMissedCallNotice,
+                callError,
+                setCallError,
+                acceptingCall,
+                activeCallChatId,
                 isVideoEnabled,
                 isAudioEnabled,
                 facingMode,

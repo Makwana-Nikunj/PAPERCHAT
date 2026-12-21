@@ -1,3 +1,4 @@
+import fs from "fs";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
@@ -54,24 +55,37 @@ const generateAndSaveTokens = async (userId) => {
 // AUTH CONTROLLERS
 // ============================================
 
+const unlinkTempSafe = (filePath) => {
+    try {
+        if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+        // ignore
+    }
+};
+
 const registerUser = asyncHandler(async (req, res) => {
     const { username, email, password } = req.body || {};
+    const avatarLocalPath = req.files?.avatar?.[0]?.path;
 
     if ([username, email, password].some((field) => !field?.trim())) {
+        unlinkTempSafe(avatarLocalPath);
         throw new ApiError(400, "All fields are required");
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedUsername = username.trim().toLowerCase();
+
     const existingUsers = await sql`
         SELECT id FROM users 
-        WHERE LOWER(username) = ${username.toLowerCase()} 
-        OR email = ${email}
+        WHERE LOWER(username) = ${normalizedUsername} 
+        OR LOWER(email) = ${normalizedEmail}
     `;
 
     if (existingUsers.length > 0) {
+        unlinkTempSafe(avatarLocalPath);
         throw new ApiError(409, "User with this email or username already exists");
     }
 
-    const avatarLocalPath = req.files?.avatar?.[0]?.path;
     let avatarUrl = null;
     let avatarPublicId = null;
 
@@ -85,7 +99,7 @@ const registerUser = asyncHandler(async (req, res) => {
 
     const newUser = await sql`
         INSERT INTO users (username, display_name, email, password_hash, avatar, avatar_public_id)
-        VALUES (${username.toLowerCase()}, ${username.trim()}, ${email}, ${passwordHash}, ${avatarUrl}, ${avatarPublicId})
+        VALUES (${normalizedUsername}, ${username.trim()}, ${normalizedEmail}, ${passwordHash}, ${avatarUrl}, ${avatarPublicId})
         RETURNING id, username, display_name, email, avatar, bio, phone,
                   COALESCE(show_online_status, TRUE) AS show_online_status,
                   COALESCE(show_last_seen, TRUE) AS show_last_seen,
@@ -117,7 +131,7 @@ const loginUser = asyncHandler(async (req, res) => {
                COALESCE(show_online_status, TRUE) AS show_online_status,
                COALESCE(show_last_seen, TRUE) AS show_last_seen,
                last_seen, created_at
-        FROM users WHERE email = ${email}
+        FROM users WHERE LOWER(email) = ${email.trim().toLowerCase()}
     `;
 
     if (users.length === 0) {

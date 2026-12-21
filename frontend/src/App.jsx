@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useAuth } from "./context/AuthContext";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
@@ -43,6 +43,29 @@ function PublicRoute({ children }) {
 }
 
 function App() {
+  useEffect(() => {
+    const updateViewportHeight = () => {
+      const vv = window.visualViewport;
+      const height = vv ? vv.height : window.innerHeight;
+      document.documentElement.style.setProperty("--vvh", `${height}px`);
+      if (window.scrollY !== 0 || (vv && vv.offsetTop !== 0)) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    updateViewportHeight();
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", updateViewportHeight);
+    vv?.addEventListener("scroll", updateViewportHeight);
+    window.addEventListener("resize", updateViewportHeight);
+
+    return () => {
+      vv?.removeEventListener("resize", updateViewportHeight);
+      vv?.removeEventListener("scroll", updateViewportHeight);
+      window.removeEventListener("resize", updateViewportHeight);
+    };
+  }, []);
+
   return (
     <>
     <CallPiPOverlay />

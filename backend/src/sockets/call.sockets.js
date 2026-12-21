@@ -148,11 +148,17 @@ const initCallSocket = (io, socket) => {
     socket.on("call_accepted", ({ chatId }) => {
         if (!chatId) return;
         const chatKey = String(chatId);
+        socket.join(chatKey);
         const session = callSessions.get(chatKey);
         if (session) {
             if (session.ringTimeout) {
                 clearTimeout(session.ringTimeout);
                 session.ringTimeout = null;
+            }
+            const timer = session.disconnectTimers.get(String(userId));
+            if (timer) {
+                clearTimeout(timer);
+                session.disconnectTimers.delete(String(userId));
             }
             session.status = "connecting";
             session.connectedAt = new Date();
@@ -205,18 +211,20 @@ const initCallSocket = (io, socket) => {
         if (!chatId || !candidate) return;
 
         socket.to(String(chatId)).emit("webrtc_ice_candidate", {
+            from: userId,
             candidate,
         });
     });
 
     // REJECT CALL
-    socket.on("call_rejected", async ({ chatId }) => {
+    socket.on("call_rejected", async ({ chatId, reason = "declined" }) => {
         if (!chatId) return;
         const chatKey = String(chatId);
-        console.log(`[CALL] User ${userId} rejected call in chatId ${chatId}`);
+        console.log(`[CALL] User ${userId} rejected call in chatId ${chatId} (${reason})`);
 
         socket.to(chatKey).emit("call_rejected", {
             from: userId,
+            reason,
         });
         await finalizeCallSession(io, chatKey, "rejected");
     });
@@ -243,7 +251,7 @@ const initCallSocket = (io, socket) => {
         await finalizeCallSession(io, chatKey, "completed");
     });
 
-    // DISCONNECT — Grace period so temporary network drops don't kill the call (FR-73)
+    // DISCONNECT — Grace period so temporary network drops or mobile permission dialogs don't kill the call (FR-73)
     socket.on("disconnect", async () => {
         // Check if user still has other active sockets
         const remaining = io.sockets.adapter.rooms.get(String(userId));
@@ -251,11 +259,13 @@ const initCallSocket = (io, socket) => {
 
         for (const [chatKey, session] of callSessions.entries()) {
             if (Number(session.callerId) === Number(userId) || Number(session.calleeId) === Number(userId)) {
-                console.log(`[CALL] User ${userId} disconnected during call in chatId ${session.chatId} — starting 15s grace timer`);
-                socket.to(chatKey).emit("peer_reconnecting", {
-                    chatId: session.chatId,
-                    userId,
-                });
+                console.log(`[CALL] User ${userId} disconnected during call in chatId ${session.chatId} (status=${session.status}) — starting 30s grace timer`);
+                if (session.status !== "ringing") {
+                    socket.to(chatKey).emit("peer_reconnecting", {
+                        chatId: session.chatId,
+                        userId,
+                    });
+                }
 
                 const timer = setTimeout(async () => {
                     const current = callSessions.get(chatKey);
@@ -263,7 +273,7 @@ const initCallSocket = (io, socket) => {
                     console.log(`[CALL] Grace timer expired for user ${userId} in chatId ${current.chatId}`);
                     io.to(chatKey).emit("call_ended", { from: userId });
                     await finalizeCallSession(io, chatKey, current.status === "ringing" ? "missed" : "completed");
-                }, 15000);
+                }, 30000);
 
                 session.disconnectTimers.set(String(userId), timer);
             }

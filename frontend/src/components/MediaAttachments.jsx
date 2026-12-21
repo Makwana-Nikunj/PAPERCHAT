@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 
 function formatDuration(sec) {
     if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -20,12 +20,6 @@ function VoiceAudioPlayer({ attachment, isOwn, downloadProgress, onDownload }) {
     const [playing, setPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(attachment.duration_seconds || 0);
-
-    useEffect(() => {
-        setPlaying(false);
-        setCurrentTime(0);
-        setDuration(attachment.duration_seconds || 0);
-    }, [attachment.url, attachment.duration_seconds]);
 
     const togglePlay = async (e) => {
         e.stopPropagation();
@@ -72,6 +66,7 @@ function VoiceAudioPlayer({ attachment, isOwn, downloadProgress, onDownload }) {
                     if (Number.isFinite(d) && d > 0) setDuration(d);
                 }}
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onPause={() => setPlaying(false)}
                 onEnded={() => {
                     setPlaying(false);
                     setCurrentTime(0);
@@ -243,7 +238,7 @@ export function MessageAttachments({
 
             {audioAttachments.map((att) => (
                 <VoiceAudioPlayer
-                    key={att.id}
+                    key={`${att.id}-${att.url}`}
                     attachment={att}
                     isOwn={isOwn}
                     downloadProgress={downloadProgressMap[att.id]}

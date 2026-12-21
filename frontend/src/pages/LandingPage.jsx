@@ -4,7 +4,7 @@ export default function LandingPage() {
     const navigate = useNavigate();
 
     return (
-        <div className="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col">
+        <div className="h-full bg-light-surface text-light-on-surface font-body antialiased flex flex-col overflow-y-auto">
             {/* Chattly Teal Top Banner */}
             <div className="w-full bg-light-primary-container text-light-on-primary pt-gutter-xl pb-24 px-gutter-xl">
                 <div className="max-w-md mx-auto flex items-center gap-gutter-sm">

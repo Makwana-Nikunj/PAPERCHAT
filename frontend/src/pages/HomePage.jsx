@@ -32,6 +32,9 @@ export default function HomePage() {
         deleteCallLog,
         missedCallNotice,
         setMissedCallNotice,
+        callError,
+        setCallError,
+        acceptingCall,
     } = useVideoCall();
 
     const [search, setSearch] = useState("");
@@ -51,6 +54,12 @@ export default function HomePage() {
             }
         }
     }, [incomingCall, chats, setIncomingCall]);
+
+    useEffect(() => {
+        if (!callError) return;
+        const timer = setTimeout(() => setCallError(null), 5000);
+        return () => clearTimeout(timer);
+    }, [callError, setCallError]);
 
     const getInitial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
 
@@ -79,27 +88,31 @@ export default function HomePage() {
         return parseUTC(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     };
 
-    const handleStartCall = (type = "video") => {
+    const handleStartCall = async (type = "video") => {
         if (!activeChat) return;
-        startCall(activeChat.id, type, {
+        const ok = await startCall(activeChat.id, type, {
             name: activeChat.partner_name,
             avatar: activeChat.partner_avatar,
         });
-        navigate(`/call/${activeChat.id}`, {
-            state: { partnerName: activeChat.partner_name, partnerAvatar: activeChat.partner_avatar, callType: type },
-        });
+        if (ok) {
+            navigate(`/call/${activeChat.id}`, {
+                state: { partnerName: activeChat.partner_name, partnerAvatar: activeChat.partner_avatar, callType: type },
+            });
+        }
     };
 
-    const handleCallbackFromHistory = (log) => {
+    const handleCallbackFromHistory = async (log) => {
         if (!log?.chat_id) return;
         const type = log.call_type === "voice" ? "voice" : "video";
-        startCall(log.chat_id, type, {
+        const ok = await startCall(log.chat_id, type, {
             name: log.partner_name,
             avatar: log.partner_avatar,
         });
-        navigate(`/call/${log.chat_id}`, {
-            state: { partnerName: log.partner_name, partnerAvatar: log.partner_avatar, callType: type },
-        });
+        if (ok) {
+            navigate(`/call/${log.chat_id}`, {
+                state: { partnerName: log.partner_name, partnerAvatar: log.partner_avatar, callType: type },
+            });
+        }
     };
 
     const formatCallLogDuration = (sec) => {
@@ -109,16 +122,22 @@ export default function HomePage() {
         return m > 0 ? `${m}m ${s}s` : `${s}s`;
     };
 
-    const handleAcceptCall = () => {
-        acceptCall();
+    const handleAcceptCall = async () => {
+        if (!incomingCall) return;
         const cId = incomingCall.chatId;
-        navigate(`/call/${cId}`, {
-            state: {
-                partnerName: incomingCall.callerName || activeChat?.partner_name,
-                partnerAvatar: incomingCall.callerAvatar || activeChat?.partner_avatar,
-                callType: incomingCall.callType || "video",
-            },
-        });
+        const callerName = incomingCall.callerName || activeChat?.partner_name;
+        const callerAvatar = incomingCall.callerAvatar || activeChat?.partner_avatar;
+        const callType = incomingCall.callType || "video";
+        const ok = await acceptCall();
+        if (ok) {
+            navigate(`/call/${cId}`, {
+                state: {
+                    partnerName: callerName,
+                    partnerAvatar: callerAvatar,
+                    callType,
+                },
+            });
+        }
     };
 
     const renderSidebarTick = (chat) => {
@@ -133,7 +152,7 @@ export default function HomePage() {
     };
 
     return (
-        <div className="h-screen w-full flex flex-col bg-light-surface text-light-on-surface font-body antialiased overflow-hidden">
+        <div className="app-viewport-shell w-full flex flex-col bg-light-surface text-light-on-surface font-body antialiased overflow-hidden">
             {/* Full-bleed Split Shell */}
             <div className="flex-1 grid grid-cols-1 md:grid-cols-12 min-h-0 bg-light-surface-container-lowest">
                 {/* ===== LEFT SIDEBAR ===== */}
@@ -612,7 +631,9 @@ export default function HomePage() {
                             {incomingCall.callerName || activeChat?.partner_name || "Someone"}
                         </div>
                         <div className="incoming-call-subtitle">
-                            wants to {incomingCall.callType === "voice" ? "voice" : "video"} chat with you
+                            {acceptingCall
+                                ? "Requesting camera & microphone permission..."
+                                : `wants to ${incomingCall.callType === "voice" ? "voice" : "video"} chat with you`}
                         </div>
 
                         <div className="incoming-call-actions">
@@ -620,6 +641,7 @@ export default function HomePage() {
                                 type="button"
                                 className="incoming-action-btn incoming-action-reject"
                                 onClick={rejectCall}
+                                disabled={acceptingCall}
                                 aria-label="Decline call"
                             >
                                 <span className="material-symbols-outlined text-[24px]" aria-hidden="true">call_end</span>
@@ -628,14 +650,30 @@ export default function HomePage() {
                                 type="button"
                                 className="incoming-action-btn incoming-action-accept"
                                 onClick={handleAcceptCall}
+                                disabled={acceptingCall}
                                 aria-label="Accept call"
                             >
-                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
-                                    {incomingCall.callType === "voice" ? "call" : "videocam"}
+                                <span className={`material-symbols-outlined text-[24px] ${acceptingCall ? "animate-spin" : ""}`} aria-hidden="true">
+                                    {acceptingCall ? "sync" : incomingCall.callType === "voice" ? "call" : "videocam"}
                                 </span>
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* Call Error Toast */}
+            {callError && (
+                <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[210] max-w-sm w-[90%] px-4 py-2.5 rounded-lg bg-light-error-container text-light-on-error-container border border-light-error/30 shadow-lg flex items-center justify-between gap-2">
+                    <span className="font-label text-label-md">{callError}</span>
+                    <button
+                        type="button"
+                        onClick={() => setCallError(null)}
+                        aria-label="Dismiss error"
+                        className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:bg-black/10 shrink-0 cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+                    </button>
                 </div>
             )}
         </div>

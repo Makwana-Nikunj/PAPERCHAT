@@ -9,7 +9,17 @@ export default function ChatPage() {
     const { chatId } = useParams();
     const location = useLocation();
     const { chats, loadMessages, markChatRead } = useChat();
-    const { incomingCall, setIncomingCall, startCall, acceptCall, rejectCall, callStatus } = useVideoCall();
+    const {
+        incomingCall,
+        setIncomingCall,
+        startCall,
+        acceptCall,
+        rejectCall,
+        callStatus,
+        callError,
+        setCallError,
+        acceptingCall,
+    } = useVideoCall();
 
     const chat = chats.find((c) => c.id === parseInt(chatId)) || location.state?.chat || {
         id: parseInt(chatId),
@@ -38,26 +48,41 @@ export default function ChatPage() {
         }
     }, [incomingCall, chats, setIncomingCall]);
 
-    const handleStartCall = (type = "video") => {
-        startCall(parseInt(chatId), type, { name: partnerName, avatar: partnerAvatar });
-        navigate(`/call/${chatId}`, {
-            state: { partnerName, partnerAvatar, callType: type },
-        });
+    useEffect(() => {
+        if (!callError) return;
+        const timer = setTimeout(() => setCallError(null), 5000);
+        return () => clearTimeout(timer);
+    }, [callError, setCallError]);
+
+    const handleStartCall = async (type = "video") => {
+        const ok = await startCall(parseInt(chatId), type, { name: partnerName, avatar: partnerAvatar });
+        if (ok) {
+            navigate(`/call/${chatId}`, {
+                state: { partnerName, partnerAvatar, callType: type },
+            });
+        }
     };
 
-    const handleAcceptCall = () => {
-        acceptCall();
-        navigate(`/call/${incomingCall.chatId}`, {
-            state: {
-                partnerName: incomingCall.callerName || partnerName,
-                partnerAvatar: incomingCall.callerAvatar || partnerAvatar,
-                callType: incomingCall.callType || "video",
-            },
-        });
+    const handleAcceptCall = async () => {
+        if (!incomingCall) return;
+        const cId = incomingCall.chatId;
+        const callerName = incomingCall.callerName || partnerName;
+        const callerAvatar = incomingCall.callerAvatar || partnerAvatar;
+        const callType = incomingCall.callType || "video";
+        const ok = await acceptCall();
+        if (ok) {
+            navigate(`/call/${cId}`, {
+                state: {
+                    partnerName: callerName,
+                    partnerAvatar: callerAvatar,
+                    callType,
+                },
+            });
+        }
     };
 
     return (
-        <div className="h-screen w-full flex flex-col bg-whatsapp-sand text-light-on-surface font-body antialiased overflow-hidden">
+        <div className="app-viewport-shell w-full flex flex-col bg-whatsapp-sand text-light-on-surface font-body antialiased overflow-hidden">
             <ChatThread
                 chat={chat}
                 onBack={() => navigate("/home")}
@@ -89,7 +114,9 @@ export default function ChatPage() {
 
                         <div className="incoming-call-name">{incomingCall.callerName || partnerName}</div>
                         <div className="incoming-call-subtitle">
-                            wants to {incomingCall.callType === "voice" ? "voice" : "video"} chat with you
+                            {acceptingCall
+                                ? "Requesting camera & microphone permission..."
+                                : `wants to ${incomingCall.callType === "voice" ? "voice" : "video"} chat with you`}
                         </div>
 
                         <div className="incoming-call-actions">
@@ -97,6 +124,7 @@ export default function ChatPage() {
                                 type="button"
                                 className="incoming-action-btn incoming-action-reject"
                                 onClick={rejectCall}
+                                disabled={acceptingCall}
                                 aria-label="Decline call"
                             >
                                 <span className="material-symbols-outlined text-[24px]" aria-hidden="true">call_end</span>
@@ -105,14 +133,30 @@ export default function ChatPage() {
                                 type="button"
                                 className="incoming-action-btn incoming-action-accept"
                                 onClick={handleAcceptCall}
+                                disabled={acceptingCall}
                                 aria-label="Accept call"
                             >
-                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
-                                    {incomingCall.callType === "voice" ? "call" : "videocam"}
+                                <span className={`material-symbols-outlined text-[24px] ${acceptingCall ? "animate-spin" : ""}`} aria-hidden="true">
+                                    {acceptingCall ? "sync" : incomingCall.callType === "voice" ? "call" : "videocam"}
                                 </span>
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* Call Error Toast */}
+            {callError && (
+                <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[210] max-w-sm w-[90%] px-4 py-2.5 rounded-lg bg-light-error-container text-light-on-error-container border border-light-error/30 shadow-lg flex items-center justify-between gap-2">
+                    <span className="font-label text-label-md">{callError}</span>
+                    <button
+                        type="button"
+                        onClick={() => setCallError(null)}
+                        aria-label="Dismiss error"
+                        className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:bg-black/10 shrink-0 cursor-pointer"
+                    >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+                    </button>
                 </div>
             )}
         </div>

@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { uploadChatMedia, downloadMediaWithProgress } from "../services/api";
 import { MessageAttachments, MediaLightbox } from "./MediaAttachments";
+import EmojiPicker from "./EmojiPicker";
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
@@ -107,6 +108,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const [lightboxItem, setLightboxItem] = useState(null);
     const [isRecording, setIsRecording] = useState(false);
     const [recordingSeconds, setRecordingSeconds] = useState(0);
+    const [showEmojiPicker, setShowEmojiPicker] = useState(false);
 
     const messagesEndRef = useRef(null);
     const inputRef = useRef(null);
@@ -143,6 +145,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         setSelectedIds(new Set());
         setForwardIds(null);
         setPinnedIndex(0);
+        setShowEmojiPicker(false);
         setStagedFiles((prev) => {
             prev.forEach((f) => f.previewUrl && URL.revokeObjectURL(f.previewUrl));
             return [];
@@ -156,11 +159,28 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages.length, isPartnerTyping]);
 
+    // Clear active edit/reply state if target message is deleted
+    useEffect(() => {
+        if (editingId) {
+            const target = messages.find((m) => m.id === editingId);
+            if (!target || target.deleted_for_everyone) {
+                setEditingId(null);
+            }
+        }
+        if (replyingTo) {
+            const target = messages.find((m) => m.id === replyingTo.id);
+            if (!target || target.deleted_for_everyone) {
+                setReplyingTo(null);
+            }
+        }
+    }, [messages, editingId, replyingTo]);
+
     // Close menu on outside click
     useEffect(() => {
         const closeMenu = () => {
             setMenuState(null);
             setShowMuteMenu(false);
+            setShowEmojiPicker(false);
         };
         window.addEventListener("click", closeMenu);
         return () => window.removeEventListener("click", closeMenu);
@@ -316,6 +336,10 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     };
 
     const startRecording = async () => {
+        if (!window.isSecureContext) {
+            showToast("Voice recording requires HTTPS or localhost");
+            return;
+        }
         if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
             showToast("Voice recording is not supported in this browser");
             return;
@@ -414,9 +438,31 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         }
     };
 
+    const handleInsertEmoji = (emoji) => {
+        const inputEl = inputRef.current;
+        if (!inputEl) {
+            setInput((prev) => prev + emoji);
+            return;
+        }
+        const start = inputEl.selectionStart ?? input.length;
+        const end = inputEl.selectionEnd ?? input.length;
+        const nextVal = input.slice(0, start) + emoji + input.slice(end);
+        setInput(nextVal);
+        if (chat?.id && !isTypingRef.current) {
+            isTypingRef.current = true;
+            emitTyping(chat.id, true);
+        }
+        requestAnimationFrame(() => {
+            inputEl.focus();
+            const pos = start + emoji.length;
+            inputEl.setSelectionRange(pos, pos);
+        });
+    };
+
     const handleSend = (e) => {
         e.preventDefault();
         if (!chat?.id) return;
+        setShowEmojiPicker(false);
 
         if (stagedFiles.length > 0) {
             const filesToUpload = stagedFiles.map((s) => s.file);
@@ -451,11 +497,11 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const openMessageMenu = (e, msg) => {
         e.preventDefault();
         e.stopPropagation();
-        const menuWidth = 220;
-        const menuHeight = 320;
+        const menuWidth = 256;
+        const menuHeight = 340;
         const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
         const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
-        setMenuState({ msg, x: Math.max(12, x), y: Math.max(12, y) });
+        setMenuState({ msg, x: Math.max(12, x), y: Math.max(12, y), showReactionPicker: false });
     };
 
     const jumpToMessage = (messageId) => {
@@ -575,8 +621,8 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                 </div>
             )}
 
-            {/* Conversation Header */}
-            <div className="px-gutter-sm md:px-gutter-lg py-gutter-sm bg-light-primary-container text-light-on-primary md:bg-light-surface-container-low md:text-light-on-surface md:border-b md:border-light-outline-variant/50 flex items-center justify-between gap-gutter-sm shadow-sm md:shadow-none shrink-0">
+            {/* Conversation Header (sticky at top on mobile keyboard open) */}
+            <div className="sticky top-0 z-20 px-gutter-sm md:px-gutter-lg py-gutter-sm bg-light-primary-container text-light-on-primary md:bg-light-surface-container-low md:text-light-on-surface md:border-b md:border-light-outline-variant/50 flex items-center justify-between gap-gutter-sm shadow-sm md:shadow-none shrink-0">
                 <div className="flex items-center gap-gutter-xs md:gap-gutter-md min-w-0">
                     {onBack && (
                         <button
@@ -752,7 +798,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             )}
 
             {/* Message List */}
-            <div className="flex-1 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto">
+            <div className="flex-1 min-h-0 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto overscroll-contain">
                 {loadingMessages ? (
                     <div className="flex-1 flex items-center justify-center">
                         <div className="w-8 h-8 rounded-full border-3 border-light-outline-variant border-t-light-primary animate-spin" />
@@ -1180,7 +1226,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             ) : (
                 <form
                     onSubmit={handleSend}
-                    className="p-gutter-sm md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
+                    className="relative p-gutter-sm md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
                 >
                     <input
                         ref={fileInputRef}
@@ -1190,16 +1236,46 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                         onChange={handleFilesSelected}
                         hidden
                     />
-                    <button
-                        type="button"
-                        aria-label="Attach images, videos, or audio"
-                        title="Attach media (multiple supported)"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container-lowest md:bg-transparent text-light-on-surface-variant hover:bg-light-surface-container-high transition-colors shrink-0 cursor-pointer shadow-sm md:shadow-none"
-                    >
-                        <span className="material-symbols-outlined text-[21px]" aria-hidden="true">attach_file</span>
-                    </button>
-                    <div className="flex-1 min-w-0 flex items-center gap-1 px-gutter-md py-1 md:py-1.5 rounded-full bg-light-surface-container-lowest shadow-sm md:shadow-none md:border md:border-light-outline-variant/40">
+
+                    {/* Emoji Picker Popover */}
+                    {showEmojiPicker && (
+                        <div className="absolute bottom-full left-2 sm:left-4 mb-2 z-40">
+                            <EmojiPicker onSelect={handleInsertEmoji} />
+                        </div>
+                    )}
+
+                    {/* Unified WhatsApp-style Pill Composer: [Attach] [Emoji] [Type a message] [Mic / Send] */}
+                    <div className="flex-1 min-w-0 flex items-center gap-1 px-2 py-1 rounded-full bg-light-surface-container-lowest shadow-sm border border-light-outline-variant/40 focus-within:border-light-primary focus-within:ring-2 focus-within:ring-light-primary/20 transition-colors">
+                        <button
+                            type="button"
+                            aria-label="Attach images, videos, or audio"
+                            title="Attach media (multiple supported)"
+                            onClick={() => {
+                                setShowEmojiPicker(false);
+                                fileInputRef.current?.click();
+                            }}
+                            className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low transition-colors shrink-0 cursor-pointer"
+                        >
+                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">attach_file</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            aria-label="Insert emoji"
+                            title="Emojis"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setShowEmojiPicker((prev) => !prev);
+                            }}
+                            className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors shrink-0 cursor-pointer ${
+                                showEmojiPicker
+                                    ? "bg-accent-soft text-light-primary"
+                                    : "text-light-on-surface-variant hover:bg-light-surface-container-low"
+                            }`}
+                        >
+                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">sentiment_satisfied</span>
+                        </button>
+
                         <label className="flex-1 min-w-0">
                             <span className="sr-only">Type a message</span>
                             <input
@@ -1208,43 +1284,71 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                 placeholder={stagedFiles.length > 0 ? "Add a caption..." : "Type a message"}
                                 value={input}
                                 onChange={handleInputChange}
-                                className="w-full py-1 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-body-md"
+                                onFocus={() => {
+                                    setShowEmojiPicker(false);
+                                    setTimeout(() => {
+                                        window.scrollTo(0, 0);
+                                        messagesEndRef.current?.scrollIntoView({ block: "end" });
+                                    }, 150);
+                                }}
+                                className="w-full py-1 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-[16px] md:text-body-md"
                             />
                         </label>
+
+                        {input.trim() || stagedFiles.length > 0 ? (
+                            <button
+                                type="submit"
+                                aria-label="Send message"
+                                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-primary text-light-on-primary shadow-xs hover:bg-light-primary-container transition-colors shrink-0 cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[19px]" aria-hidden="true">send</span>
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                aria-label="Record voice message"
+                                title="Record voice message"
+                                onClick={() => {
+                                    setShowEmojiPicker(false);
+                                    startRecording();
+                                }}
+                                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-primary transition-colors shrink-0 cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">mic</span>
+                            </button>
+                        )}
                     </div>
-                    {input.trim() || stagedFiles.length > 0 ? (
-                        <button
-                            type="submit"
-                            aria-label="Send message"
-                            className="inline-flex items-center justify-center w-11 h-11 md:w-10 md:h-10 rounded-full bg-light-primary text-light-on-primary shadow-md md:shadow-sm hover:bg-light-primary-container transition-colors shrink-0 cursor-pointer"
-                        >
-                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">send</span>
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            aria-label="Record voice message"
-                            title="Record voice message"
-                            onClick={startRecording}
-                            className="inline-flex items-center justify-center w-11 h-11 md:w-10 md:h-10 rounded-full bg-light-primary text-light-on-primary shadow-md md:shadow-sm hover:bg-light-primary-container transition-colors shrink-0 cursor-pointer"
-                        >
-                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">mic</span>
-                        </button>
-                    )}
                 </form>
             )}
 
             {/* Message Context / Action Menu */}
             {menuState && (
+                menuState.showReactionPicker ? (
+                    <div
+                        className="fixed z-50"
+                        style={{
+                            top: Math.max(12, Math.min(menuState.y, window.innerHeight - 310)),
+                            left: Math.max(12, Math.min(menuState.x, window.innerWidth - 300)),
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <EmojiPicker
+                            onSelect={(emoji) => {
+                                reactToMessage(menuState.msg.id, emoji);
+                                setMenuState(null);
+                            }}
+                        />
+                    </div>
+                ) : (
                 <div
-                    className="fixed z-50 w-56 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-xl overflow-hidden py-1"
+                    className="fixed z-50 w-64 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-xl overflow-hidden py-1"
                     style={{ top: menuState.y, left: menuState.x }}
                     onClick={(e) => e.stopPropagation()}
                 >
                     {!menuState.msg.deleted_for_everyone && (
                         <>
                             {/* Emoji Reaction Picker (FR-33) */}
-                            <div className="px-gutter-sm py-1.5 border-b border-light-outline-variant/40 flex items-center justify-between gap-1">
+                            <div className="px-gutter-sm py-1.5 border-b border-light-outline-variant/40 flex items-center justify-between gap-0.5">
                                 {QUICK_EMOJIS.map((emoji) => (
                                     <button
                                         key={emoji}
@@ -1258,6 +1362,15 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                         {emoji}
                                     </button>
                                 ))}
+                                <button
+                                    type="button"
+                                    aria-label="More reaction emojis"
+                                    title="More emojis"
+                                    onClick={() => setMenuState((prev) => (prev ? { ...prev, showReactionPicker: true } : prev))}
+                                    className="w-7 h-7 rounded-full bg-light-surface-container-low text-light-on-surface-variant hover:bg-light-surface-container-high flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                                >
+                                    <span className="material-symbols-outlined text-[17px]" aria-hidden="true">add</span>
+                                </button>
                             </div>
 
                             <button
@@ -1360,6 +1473,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                         </button>
                     )}
                 </div>
+                )
             )}
 
             {/* Forward Modal (FR-32) */}

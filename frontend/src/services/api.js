@@ -15,21 +15,29 @@ function setAccessToken(token) {
     }
 }
 
+let refreshPromise = null;
+
 async function refreshToken() {
-    try {
-        const res = await fetch(`${BASE_URL}/users/refresh-token`, {
-            method: "POST",
-            credentials: "include",
-        });
-        if (!res.ok) throw new Error("Refresh failed");
-        const json = await res.json();
-        const newToken = json.data?.accessToken;
-        setAccessToken(newToken);
-        return newToken;
-    } catch {
-        setAccessToken(null);
-        return null;
-    }
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+        try {
+            const res = await fetch(`${BASE_URL}/users/refresh-token`, {
+                method: "POST",
+                credentials: "include",
+            });
+            if (!res.ok) throw new Error("Refresh failed");
+            const json = await res.json();
+            const newToken = json.data?.accessToken;
+            setAccessToken(newToken);
+            return newToken;
+        } catch {
+            setAccessToken(null);
+            return null;
+        } finally {
+            refreshPromise = null;
+        }
+    })();
+    return refreshPromise;
 }
 
 async function request(endpoint, options = {}) {

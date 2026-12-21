@@ -175,7 +175,7 @@ export default function ProfilePage() {
     ];
 
     return (
-        <div className="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col overflow-y-auto">
+        <div className="h-full bg-light-surface text-light-on-surface font-body antialiased flex flex-col overflow-y-auto">
             {/* Chattly Teal Header */}
             <header className="w-full bg-light-primary-container text-light-on-primary px-gutter-md md:px-gutter-lg py-gutter-sm flex items-center justify-between gap-gutter-md shadow-sm shrink-0">
                 <div className="flex items-center gap-gutter-sm md:gap-gutter-md">

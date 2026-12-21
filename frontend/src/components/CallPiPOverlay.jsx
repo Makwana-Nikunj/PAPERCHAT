@@ -21,6 +21,7 @@ export default function CallPiPOverlay() {
         callType,
         callPartner,
         callDuration,
+        activeCallChatId,
         isAudioEnabled,
         toggleAudio,
         endCall,
@@ -90,7 +91,7 @@ export default function CallPiPOverlay() {
                     <button
                         type="button"
                         onClick={() =>
-                            navigate(`/call/${location.state?.pipChatId || "active"}`, {
+                            navigate(`/call/${activeCallChatId || location.state?.pipChatId || "active"}`, {
                                 state: {
                                     partnerName: callPartner?.name,
                                     partnerAvatar: callPartner?.avatar,
