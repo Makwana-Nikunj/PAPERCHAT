@@ -112,24 +112,24 @@ const initCallSocket = (io, socket) => {
 
         console.log(`[CALL] User ${userId} calling chatId ${chatId} (${type})`);
 
-        // Check if callee is connected in their personal room to signal "ringing", otherwise send Web Push
+        // Signal "ringing" if callee room is open, and always dispatch Web Push for backgrounded mobile browsers
         const calleeRoom = io.sockets.adapter.rooms.get(String(calleeId));
         if (calleeRoom && calleeRoom.size > 0) {
             socket.emit("call_ringing", { chatId: Number(chatId) });
-        } else {
-            sql`SELECT COALESCE(NULLIF(display_name, ''), username) AS name FROM users WHERE id = ${userId}`
-                .then((rows) => {
-                    const callerName = rows[0]?.name || "Someone";
-                    sendPushToUser(calleeId, {
-                        type: "incoming_calls",
-                        chatId: Number(chatId),
-                        title: callerName,
-                        body: `Incoming ${type} call`,
-                        url: "/home",
-                    });
-                })
-                .catch(() => {});
         }
+
+        sql`SELECT COALESCE(NULLIF(display_name, ''), username) AS name FROM users WHERE id = ${userId}`
+            .then((rows) => {
+                const callerName = rows[0]?.name || "Someone";
+                sendPushToUser(calleeId, {
+                    type: "incoming_calls",
+                    chatId: Number(chatId),
+                    title: callerName,
+                    body: `Incoming ${type} call`,
+                    url: "/home",
+                });
+            })
+            .catch(() => {});
 
         socket.to(chatKey).emit("incoming_call", {
             from: userId,

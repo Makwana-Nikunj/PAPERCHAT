@@ -43,6 +43,11 @@ export function NotificationProvider({ children }) {
     const [pushSubscribed, setPushSubscribed] = useState(false);
     const [toasts, setToasts] = useState([]);
     const prefsRef = useRef(preferences);
+    const pushSubscribedRef = useRef(pushSubscribed);
+
+    useEffect(() => {
+        pushSubscribedRef.current = pushSubscribed;
+    }, [pushSubscribed]);
 
     useEffect(() => {
         prefsRef.current = preferences;
@@ -207,7 +212,10 @@ export function NotificationProvider({ children }) {
             const body = prefs.message_preview ? rawText : "New message";
 
             if (document.hidden) {
-                showBrowserNotification(senderTitle, body, `msg-${message.chat_id}`);
+                // When Web Push is active, sw.js displays the OS notification cleanly (even if JS is suspended)
+                if (!pushSubscribedRef.current || prefs.push_enabled === false) {
+                    showBrowserNotification(senderTitle, body, `chattly-new_messages-${message.chat_id}`);
+                }
             } else {
                 addToast({
                     type: isGroup ? "group" : "message",
@@ -226,8 +234,8 @@ export function NotificationProvider({ children }) {
             if (prefs.incoming_calls === false) return;
             const title = callerName || "Incoming Call";
             const body = `Incoming ${callType === "voice" ? "voice" : "video"} call`;
-            if (document.hidden) {
-                showBrowserNotification(title, body, `call-${chatId}`);
+            if (document.hidden && (!pushSubscribedRef.current || prefs.push_enabled === false)) {
+                showBrowserNotification(title, body, `chattly-incoming_calls-${chatId}`);
             }
         },
         [showBrowserNotification]
@@ -245,7 +253,9 @@ export function NotificationProvider({ children }) {
                 : `You missed a ${callType} call`;
 
             if (document.hidden) {
-                showBrowserNotification(title, body, `missed-${chatId}`);
+                if (!pushSubscribedRef.current || prefs.push_enabled === false) {
+                    showBrowserNotification(title, body, `chattly-missed_calls-${chatId}`);
+                }
             } else {
                 addToast({
                     type: "missed_call",

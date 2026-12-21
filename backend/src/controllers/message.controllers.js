@@ -440,7 +440,7 @@ const sendMediaMessage = asyncHandler(async (req, res) => {
             io.to(String(chatId)).emit("receive_message", enriched);
         }
 
-        if (!isDelivered && enriched) {
+        if (enriched) {
             sendPushToUser(partnerId, {
                 type: "new_messages",
                 chatId,

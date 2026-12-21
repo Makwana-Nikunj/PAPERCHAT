@@ -101,8 +101,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const [forwardSearch, setForwardSearch] = useState("");
     const [highlightedId, setHighlightedId] = useState(null);
     const [pinnedIndex, setPinnedIndex] = useState(0);
-    const [showMuteMenu, setShowMuteMenu] = useState(false);
-    const [showClearMenu, setShowClearMenu] = useState(false);
+    const [headerMenuView, setHeaderMenuView] = useState(null); // null | "main" | "mute" | "clear"
     const [clearConfirmRange, setClearConfirmRange] = useState(null); // "hour" | "day" | "week" | "all" | null
     const [clearingChat, setClearingChat] = useState(false);
     const [swipeReply, setSwipeReply] = useState(null); // { msgId, offsetX }
@@ -155,8 +154,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         setSelectedIds(new Set());
         setForwardIds(null);
         setPinnedIndex(0);
-        setShowMuteMenu(false);
-        setShowClearMenu(false);
+        setHeaderMenuView(null);
         setClearConfirmRange(null);
         setShowEmojiPicker(false);
         setSwipeReply(null);
@@ -206,8 +204,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     useEffect(() => {
         const closeMenu = () => {
             setMenuState(null);
-            setShowMuteMenu(false);
-            setShowClearMenu(false);
+            setHeaderMenuView(null);
             setShowEmojiPicker(false);
         };
         window.addEventListener("click", closeMenu);
@@ -811,137 +808,8 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0 relative">
-                    <div className="relative">
-                        <button
-                            type="button"
-                            aria-label={chat.is_muted ? "Unmute conversation" : "Mute conversation"}
-                            title={chat.is_muted ? "Muted (click to unmute)" : "Mute notifications"}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setShowClearMenu(false);
-                                if (chat.is_muted) {
-                                    unmuteChat(chat.id);
-                                    showToast("Conversation unmuted");
-                                } else {
-                                    setShowMuteMenu((prev) => !prev);
-                                }
-                            }}
-                            className={`inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full transition-colors cursor-pointer ${
-                                chat.is_muted
-                                    ? "text-light-tertiary md:text-light-tertiary bg-light-tertiary-container/15"
-                                    : "hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high"
-                            }`}
-                        >
-                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                                {chat.is_muted ? "notifications_off" : "notifications"}
-                            </span>
-                        </button>
-                        {showMuteMenu && !chat.is_muted && (
-                            <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-11 z-40 w-44 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-lg py-1"
-                            >
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        muteChat(chat.id, 8);
-                                        setShowMuteMenu(false);
-                                        showToast("Muted for 8 hours");
-                                    }}
-                                    className="w-full text-left px-3 py-2 font-label text-label-md text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
-                                >
-                                    Mute for 8 hours
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        muteChat(chat.id, null);
-                                        setShowMuteMenu(false);
-                                        showToast("Muted always");
-                                    }}
-                                    className="w-full text-left px-3 py-2 font-label text-label-md text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
-                                >
-                                    Mute always
-                                </button>
-                            </div>
-                        )}
-                    </div>
-
-                    <button
-                        type="button"
-                        aria-label={selectionMode ? "Exit multi-select" : "Select messages"}
-                        title={selectionMode ? "Cancel selection" : "Select messages"}
-                        onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}
-                        className={`inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full transition-colors cursor-pointer ${
-                            selectionMode
-                                ? "bg-accent-soft text-light-primary"
-                                : "hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high"
-                        }`}
-                    >
-                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">checklist</span>
-                    </button>
-
-                    <div className="relative">
-                        <button
-                            type="button"
-                            aria-label="Clear chat"
-                            title="Clear chat"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setShowMuteMenu(false);
-                                setShowClearMenu((prev) => !prev);
-                            }}
-                            className={`inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full transition-colors cursor-pointer ${
-                                showClearMenu
-                                    ? "bg-light-on-primary/20 md:bg-light-surface-container-high"
-                                    : "hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high"
-                            }`}
-                        >
-                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">delete_sweep</span>
-                        </button>
-                        {showClearMenu && (
-                            <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-11 z-40 w-48 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-lg py-1"
-                            >
-                                <div className="px-3 py-1.5 text-[11px] font-label uppercase tracking-wide text-light-on-surface-variant border-b border-light-outline-variant/40">
-                                    Clear chat
-                                </div>
-                                {[
-                                    { key: "hour", label: "Last hour" },
-                                    { key: "day", label: "Last 24 hours" },
-                                    { key: "week", label: "Last 7 days" },
-                                    { key: "all", label: "All time", danger: true },
-                                ].map((opt) => (
-                                    <button
-                                        key={opt.key}
-                                        type="button"
-                                        onClick={() => {
-                                            setShowClearMenu(false);
-                                            setClearConfirmRange(opt.key);
-                                        }}
-                                        className={`w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low cursor-pointer flex items-center justify-between ${
-                                            opt.danger ? "text-light-error" : "text-light-on-surface"
-                                        }`}
-                                    >
-                                        <span>{opt.label}</span>
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                    </div>
                     {onStartCall && (
                         <>
-                            <button
-                                type="button"
-                                aria-label="Voice call"
-                                title="Voice call"
-                                onClick={() => onStartCall("voice")}
-                                disabled={callStatus !== "idle"}
-                                className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high transition-colors disabled:opacity-50 cursor-pointer"
-                            >
-                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">call</span>
-                            </button>
                             <button
                                 type="button"
                                 aria-label="Video call"
@@ -952,8 +820,175 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                             >
                                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">videocam</span>
                             </button>
+                            <button
+                                type="button"
+                                aria-label="Voice call"
+                                title="Voice call"
+                                onClick={() => onStartCall("voice")}
+                                disabled={callStatus !== "idle"}
+                                className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high transition-colors disabled:opacity-50 cursor-pointer"
+                            >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">call</span>
+                            </button>
                         </>
                     )}
+
+                    <div className="relative">
+                        <button
+                            type="button"
+                            aria-label="Chat options"
+                            title="More options"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setHeaderMenuView((prev) => (prev ? null : "main"));
+                            }}
+                            className={`relative inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full transition-colors cursor-pointer ${
+                                headerMenuView
+                                    ? "bg-light-on-primary/20 md:bg-light-surface-container-high"
+                                    : "hover:bg-light-on-primary/10 md:text-light-on-surface-variant md:hover:bg-light-surface-container-high"
+                            }`}
+                        >
+                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">more_vert</span>
+                            {(chat.is_muted || selectionMode) && (
+                                <span
+                                    aria-hidden="true"
+                                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-whatsapp-bright ring-1 ring-light-surface-container-lowest"
+                                />
+                            )}
+                        </button>
+
+                        {headerMenuView && (
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute right-0 top-11 z-40 w-52 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-lg py-1 text-light-on-surface"
+                            >
+                                {headerMenuView === "main" && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (chat.is_muted) {
+                                                    unmuteChat(chat.id);
+                                                    setHeaderMenuView(null);
+                                                    showToast("Conversation unmuted");
+                                                } else {
+                                                    setHeaderMenuView("mute");
+                                                }
+                                            }}
+                                            className="w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low flex items-center justify-between gap-2 cursor-pointer"
+                                        >
+                                            <span className="inline-flex items-center gap-2">
+                                                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                                                    {chat.is_muted ? "notifications_off" : "notifications"}
+                                                </span>
+                                                <span>{chat.is_muted ? "Unmute notifications" : "Notifications"}</span>
+                                            </span>
+                                            {!chat.is_muted && (
+                                                <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant" aria-hidden="true">
+                                                    chevron_right
+                                                </span>
+                                            )}
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (selectionMode) exitSelectionMode();
+                                                else setSelectionMode(true);
+                                                setHeaderMenuView(null);
+                                            }}
+                                            className="w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low flex items-center gap-2 cursor-pointer"
+                                        >
+                                            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">checklist</span>
+                                            <span>{selectionMode ? "Cancel selection" : "Select messages"}</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => setHeaderMenuView("clear")}
+                                            className="w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low flex items-center justify-between gap-2 cursor-pointer"
+                                        >
+                                            <span className="inline-flex items-center gap-2">
+                                                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">delete_sweep</span>
+                                                <span>Clear chat</span>
+                                            </span>
+                                            <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant" aria-hidden="true">
+                                                chevron_right
+                                            </span>
+                                        </button>
+                                    </>
+                                )}
+
+                                {headerMenuView === "mute" && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            onClick={() => setHeaderMenuView("main")}
+                                            className="w-full text-left px-3 py-1.5 font-label text-label-sm text-light-on-surface-variant border-b border-light-outline-variant/40 flex items-center gap-1 hover:bg-light-surface-container-low cursor-pointer"
+                                        >
+                                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_back</span>
+                                            <span>Notifications</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                muteChat(chat.id, 8);
+                                                setHeaderMenuView(null);
+                                                showToast("Muted for 8 hours");
+                                            }}
+                                            className="w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low cursor-pointer"
+                                        >
+                                            Mute for 8 hours
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                muteChat(chat.id, null);
+                                                setHeaderMenuView(null);
+                                                showToast("Muted always");
+                                            }}
+                                            className="w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low cursor-pointer"
+                                        >
+                                            Mute always
+                                        </button>
+                                    </>
+                                )}
+
+                                {headerMenuView === "clear" && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            onClick={() => setHeaderMenuView("main")}
+                                            className="w-full text-left px-3 py-1.5 font-label text-label-sm text-light-on-surface-variant border-b border-light-outline-variant/40 flex items-center gap-1 hover:bg-light-surface-container-low cursor-pointer"
+                                        >
+                                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_back</span>
+                                            <span>Clear chat</span>
+                                        </button>
+                                        {[
+                                            { key: "hour", label: "Last hour" },
+                                            { key: "day", label: "Last 24 hours" },
+                                            { key: "week", label: "Last 7 days" },
+                                            { key: "all", label: "All time", danger: true },
+                                        ].map((opt) => (
+                                            <button
+                                                key={opt.key}
+                                                type="button"
+                                                onClick={() => {
+                                                    setHeaderMenuView(null);
+                                                    setClearConfirmRange(opt.key);
+                                                }}
+                                                className={`w-full text-left px-3 py-2 font-label text-label-md hover:bg-light-surface-container-low cursor-pointer ${
+                                                    opt.danger ? "text-light-error" : "text-light-on-surface"
+                                                }`}
+                                            >
+                                                {opt.label}
+                                            </button>
+                                        ))}
+                                    </>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
 

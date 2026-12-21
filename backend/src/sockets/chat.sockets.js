@@ -156,18 +156,20 @@ const initChatSocket = (io) => {
                         await markChatDelivered(partnerId, chatId);
                         message.is_delivered = true;
                         message.status = "delivered";
-                    } else {
-                        sendPushToUser(partnerId, {
-                            type: "new_messages",
-                            chatId,
-                            title: message.sender_name || "New message",
-                            previewBody: message.content,
-                            body: "New message",
-                            url: `/chat/${chatId}`,
-                        });
                     }
 
                     io.to(String(chatId)).emit("receive_message", message);
+
+                    // Always dispatch Web Push so backgrounded/suspended mobile tabs still wake up;
+                    // Service Worker (sw.js) skips showing an OS notification if a visible client is open.
+                    sendPushToUser(partnerId, {
+                        type: "new_messages",
+                        chatId,
+                        title: message.sender_name || "New message",
+                        previewBody: message.content,
+                        body: "New message",
+                        url: `/chat/${chatId}`,
+                    });
                 } catch (err) {
                     console.error("Error sending message:", err);
                 }

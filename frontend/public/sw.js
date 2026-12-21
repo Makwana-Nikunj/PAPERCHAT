@@ -9,46 +9,62 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-    let data = {
-        title: "Chattly",
-        body: "You have a new notification",
-        icon: "/chattly_logo.jpg",
-        url: "/home",
-        tag: "chattly-notification",
-        unreadCount: 0,
-    };
+    event.waitUntil(
+        (async () => {
+            let data = {
+                title: "Chattly",
+                body: "You have a new notification",
+                icon: "/chattly_logo.jpg",
+                url: "/home",
+                tag: "chattly-notification",
+                unreadCount: 0,
+            };
 
-    try {
-        if (event.data) {
-            const parsed = event.data.json();
-            data = { ...data, ...parsed };
-        }
-    } catch {
-        if (event.data) {
-            data.body = event.data.text();
-        }
-    }
+            try {
+                if (event.data) {
+                    const parsed = event.data.json();
+                    data = { ...data, ...parsed };
+                }
+            } catch {
+                if (event.data) {
+                    data.body = event.data.text();
+                }
+            }
 
-    const options = {
-        body: data.body,
-        icon: data.icon || "/chattly_logo.jpg",
-        badge: "/chattly_logo.jpg",
-        tag: data.tag || "chattly-notification",
-        renotify: true,
-        data: { url: data.url || "/home" },
-    };
+            if (typeof self.navigator?.setAppBadge === "function" && typeof data.unreadCount === "number") {
+                try {
+                    if (data.unreadCount > 0) {
+                        await self.navigator.setAppBadge(data.unreadCount);
+                    } else {
+                        await self.navigator.clearAppBadge();
+                    }
+                } catch {
+                    // ignore badge errors
+                }
+            }
 
-    const tasks = [self.registration.showNotification(data.title || "Chattly", options)];
+            const clientsList = await self.clients.matchAll({
+                type: "window",
+                includeUncontrolled: true,
+            });
 
-    if (typeof self.navigator?.setAppBadge === "function" && typeof data.unreadCount === "number") {
-        tasks.push(
-            data.unreadCount > 0
-                ? self.navigator.setAppBadge(data.unreadCount).catch(() => {})
-                : self.navigator.clearAppBadge().catch(() => {})
-        );
-    }
+            const hasVisibleClient = clientsList.some((client) => client.visibilityState === "visible");
+            if (hasVisibleClient) {
+                return;
+            }
 
-    event.waitUntil(Promise.all(tasks));
+            const options = {
+                body: data.body,
+                icon: data.icon || "/chattly_logo.jpg",
+                badge: "/chattly_logo.jpg",
+                tag: data.tag || "chattly-notification",
+                renotify: true,
+                data: { url: data.url || "/home" },
+            };
+
+            await self.registration.showNotification(data.title || "Chattly", options);
+        })()
+    );
 });
 
 self.addEventListener("notificationclick", (event) => {
