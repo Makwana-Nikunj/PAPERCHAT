@@ -2,9 +2,11 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../services/api";
 import { useChat } from "../context/ChatContext";
+import { useEnsureHomeBackEntry, navigateBackOrHome } from "../hooks/useMobileBack";
 
 export default function AddUserPage() {
     const navigate = useNavigate();
+    useEnsureHomeBackEntry();
     const { sendRequest } = useChat();
     const [query, setQuery] = useState("");
     const [results, setResults] = useState([]);
@@ -48,7 +50,7 @@ export default function AddUserPage() {
                 <button
                     type="button"
                     aria-label="Back to chats"
-                    onClick={() => navigate("/home")}
+                    onClick={() => navigateBackOrHome(navigate)}
                     className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 transition-colors cursor-pointer"
                 >
                     <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>

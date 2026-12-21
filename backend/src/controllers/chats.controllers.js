@@ -3,6 +3,8 @@ import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
 import { getIO } from "../sockets/chat.sockets.js";
+import { deleteAttachmentsFromCloudinary } from "../utils/cloudinary.js";
+import { cleanupDeletedForBoth } from "./message.controllers.js";
 
 const getUserChats = asyncHandler(async (req, res) => {
     const userId = req.user?.id;
@@ -109,6 +111,14 @@ const deleteChat = asyncHandler(async (req, res) => {
         throw new ApiError(403, "You are not authorized to delete this chat");
     }
 
+    const attachments = await sql`
+        SELECT ma.public_id, ma.media_type
+        FROM message_attachments ma
+        JOIN messages m ON ma.message_id = m.id
+        WHERE m.chat_id = ${chatId}
+    `;
+    await deleteAttachmentsFromCloudinary(attachments);
+
     await sql`
         DELETE FROM chats WHERE id = ${chatId}
     `;
@@ -165,6 +175,7 @@ const clearChat = asyncHandler(async (req, res) => {
 
     const clearedIds = updated.map((r) => r.id);
     if (clearedIds.length > 0) {
+        await cleanupDeletedForBoth(clearedIds);
         getIO()?.to(String(userId)).emit("messages_deleted_for_me", { messageIds: clearedIds });
     }
 

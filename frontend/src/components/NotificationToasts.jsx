@@ -1,10 +1,8 @@
 import { useNotifications } from "../context/NotificationContext";
-import { useChat } from "../context/ChatContext";
 import { useNavigate } from "react-router-dom";
 
 export default function NotificationToasts() {
     const { toasts, dismissToast } = useNotifications();
-    const { chats, switchChat } = useChat();
     const navigate = useNavigate();
 
     if (!toasts || toasts.length === 0) return null;
@@ -12,11 +10,7 @@ export default function NotificationToasts() {
     const handleOpen = (toast) => {
         dismissToast(toast.id);
         if (toast.chatId) {
-            const target = chats.find((c) => Number(c.id) === Number(toast.chatId));
-            if (target) {
-                switchChat(target);
-                navigate("/home");
-            }
+            navigate(`/home?chat=${toast.chatId}`);
         }
     };
 

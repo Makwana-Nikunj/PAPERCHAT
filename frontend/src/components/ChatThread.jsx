@@ -4,7 +4,12 @@ import { useChat } from "../context/ChatContext";
 import { useVideoCall } from "../context/useVideoCall";
 import { uploadChatMedia, downloadMediaWithProgress } from "../services/api";
 import { MessageAttachments, MediaLightbox } from "./MediaAttachments";
+import MediaManagerModal from "./MediaManagerModal";
 import EmojiPicker from "./EmojiPicker";
+import { useHistoryBackOverlay } from "../hooks/useMobileBack";
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB Cloudinary free tier image cap
+const MAX_VIDEO_AUDIO_BYTES = 100 * 1024 * 1024; // 100 MB Cloudinary free tier video/audio cap
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
@@ -104,6 +109,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const [headerMenuView, setHeaderMenuView] = useState(null); // null | "main" | "mute" | "clear"
     const [clearConfirmRange, setClearConfirmRange] = useState(null); // "hour" | "day" | "week" | "all" | null
     const [clearingChat, setClearingChat] = useState(false);
+    const [storageFullModalOpen, setStorageFullModalOpen] = useState(false);
     const [swipeReply, setSwipeReply] = useState(null); // { msgId, offsetX }
     const [toast, setToast] = useState("");
 
@@ -115,6 +121,11 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const [isRecording, setIsRecording] = useState(false);
     const [recordingSeconds, setRecordingSeconds] = useState(0);
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+
+    useHistoryBackOverlay(Boolean(lightboxItem), () => setLightboxItem(null));
+    useHistoryBackOverlay(storageFullModalOpen, () => setStorageFullModalOpen(false));
+    useHistoryBackOverlay(Boolean(forwardIds), () => setForwardIds(null));
+    useHistoryBackOverlay(Boolean(clearConfirmRange), () => setClearConfirmRange(null));
 
     const messagesEndRef = useRef(null);
     const messagesContainerRef = useRef(null);
@@ -339,7 +350,26 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         e.target.value = "";
         if (picked.length === 0) return;
 
-        const nextItems = picked.slice(0, 10 - stagedFiles.length).map((file, i) => {
+        const validFiles = [];
+        let oversizedMsg = "";
+        for (const file of picked) {
+            const kind = getFileKind(file);
+            const maxBytes = kind === "image" || kind === "file" ? MAX_IMAGE_BYTES : MAX_VIDEO_AUDIO_BYTES;
+            if (file.size > maxBytes) {
+                oversizedMsg =
+                    kind === "image" || kind === "file"
+                        ? `${file.name} exceeds 10 MB image/file limit`
+                        : `${file.name} exceeds 100 MB video/audio limit`;
+                continue;
+            }
+            validFiles.push(file);
+        }
+        if (oversizedMsg) {
+            showToast(oversizedMsg);
+        }
+        if (validFiles.length === 0) return;
+
+        const nextItems = validFiles.slice(0, 10 - stagedFiles.length).map((file, i) => {
             const kind = getFileKind(file);
             return {
                 id: `${Date.now()}_${i}_${file.name}`,
@@ -348,7 +378,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                 previewUrl: kind === "image" || kind === "video" ? URL.createObjectURL(file) : null,
             };
         });
-        if (picked.length > nextItems.length) {
+        if (validFiles.length > nextItems.length) {
             showToast("Maximum 10 attachments per message");
         }
         setStagedFiles((prev) => [...prev, ...nextItems]);
@@ -401,6 +431,13 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         } catch (err) {
             if (err.name === "AbortError") {
                 showToast("Upload cancelled");
+            } else if (
+                err.status === 507 ||
+                err.errors?.some((item) => item?.code === "STORAGE_FULL") ||
+                /storage is full|quota|credit/i.test(err.message || "")
+            ) {
+                setStorageFullModalOpen(true);
+                showToast("Storage full — delete previous photos or files first");
             } else {
                 showToast(err.message || "Media upload failed");
             }
@@ -1905,6 +1942,14 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                 onClose={() => setLightboxItem(null)}
                 onDownload={handleDownloadMedia}
                 downloadProgress={lightboxItem ? downloadProgressMap[lightboxItem.id] : undefined}
+            />
+
+            {/* Cloud Storage Cleanup Modal (shown when upload fails due to full storage) */}
+            <MediaManagerModal
+                open={storageFullModalOpen}
+                onClose={() => setStorageFullModalOpen(false)}
+                storageFullPrompt={true}
+                onDeleted={() => showToast("Removed file from cloud storage")}
             />
 
             {/* Toast feedback */}

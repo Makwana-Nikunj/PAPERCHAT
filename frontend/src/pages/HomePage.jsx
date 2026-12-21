@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { useVideoCall } from "../context/useVideoCall";
+import { useEnsureHomeBackEntry } from "../hooks/useMobileBack";
 import ChatThread from "../components/ChatThread";
 
 export default function HomePage() {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const chatParam = searchParams.get("chat");
+    useEnsureHomeBackEntry(Boolean(chatParam));
     const { user, logout } = useAuth();
     const {
         chats,
@@ -43,6 +47,37 @@ export default function HomePage() {
     useEffect(() => {
         loadRequests();
     }, [loadRequests]);
+
+    // Sync activeChat with ?chat=<id> so phone hardware Back closes the chat cleanly
+    useEffect(() => {
+        if (!chatParam) {
+            if (activeChat) switchChat(null);
+            return;
+        }
+        const targetId = Number(chatParam);
+        if (activeChat && Number(activeChat.id) === targetId) return;
+        const found = chats.find((c) => Number(c.id) === targetId);
+        if (found) {
+            switchChat(found);
+        }
+    }, [chatParam, chats, activeChat, switchChat]);
+
+    const handleSelectChat = (chat) => {
+        if (!chat?.id) return;
+        navigate(`/home?chat=${chat.id}`, { replace: Boolean(chatParam) });
+    };
+
+    const handleCloseChat = () => {
+        if (chatParam) {
+            if (window.history.state?.idx > 0) {
+                navigate(-1);
+            } else {
+                navigate("/home", { replace: true });
+            }
+        } else {
+            switchChat(null);
+        }
+    };
 
     useEffect(() => {
         if (incomingCall && !incomingCall.callerName) {
@@ -472,7 +507,7 @@ export default function HomePage() {
                                         <li key={chat.id}>
                                             <button
                                                 type="button"
-                                                onClick={() => switchChat(chat)}
+                                                onClick={() => handleSelectChat(chat)}
                                                 aria-current={isActive ? "page" : undefined}
                                                 className={`w-full text-left flex items-center gap-gutter-md px-gutter-md py-gutter-sm transition-colors cursor-pointer ${
                                                     isActive ? "bg-light-surface-container" : "hover:bg-light-surface-container-low"
@@ -567,7 +602,7 @@ export default function HomePage() {
                 {activeChat ? (
                     <ChatThread
                         chat={activeChat}
-                        onBack={() => switchChat(null)}
+                        onBack={handleCloseChat}
                         onStartCall={handleStartCall}
                         callStatus={callStatus}
                     />

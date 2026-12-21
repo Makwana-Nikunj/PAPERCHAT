@@ -72,10 +72,23 @@ const io = new Server(server, {
 
 initChatSocket(io);
 
-// Global error handler — converts ApiError to JSON response
+// Global error handler — converts ApiError & MulterError to JSON response
 app.use((err, req, res, next) => {
-    const statusCode = err.statusCode || 500;
-    const message = err.message || "Something went wrong";
+    let statusCode = err.statusCode || 500;
+    let message = err.message || "Something went wrong";
+
+    if (err.name === "MulterError") {
+        if (err.code === "LIMIT_FILE_SIZE") {
+            statusCode = 413;
+            const isAvatar = req.originalUrl?.includes("avatar");
+            message = isAvatar
+                ? "Profile image must be 10 MB or less."
+                : "File is too large. Maximum size is 100 MB (10 MB for images).";
+        } else {
+            statusCode = 400;
+        }
+    }
+
     res.status(statusCode).json({
         statusCode,
         data: null,

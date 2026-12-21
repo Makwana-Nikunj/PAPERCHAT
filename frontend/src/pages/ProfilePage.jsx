@@ -5,9 +5,14 @@ import { useChat } from "../context/ChatContext";
 import { useNotifications } from "../context/NotificationContext";
 import { NOTIFICATION_SOUNDS, playNotificationSound } from "../utils/notificationSound";
 import { api } from "../services/api";
+import { useEnsureHomeBackEntry, useHistoryBackOverlay, navigateBackOrHome } from "../hooks/useMobileBack";
+import MediaManagerModal from "../components/MediaManagerModal";
+
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export default function ProfilePage() {
     const navigate = useNavigate();
+    useEnsureHomeBackEntry();
     const [searchParams] = useSearchParams();
     const { user, updateUser } = useAuth();
     const { socketConnected, isUserOnline } = useChat();
@@ -33,7 +38,10 @@ export default function ProfilePage() {
     const [avatarFile, setAvatarFile] = useState(null);
     const [avatarPreview, setAvatarPreview] = useState(null);
     const [error, setError] = useState("");
+    const [storageFullError, setStorageFullError] = useState(false);
+    const [mediaModalOpen, setMediaModalOpen] = useState(false);
     const [success, setSuccess] = useState("");
+    useHistoryBackOverlay(mediaModalOpen, () => setMediaModalOpen(false));
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
@@ -91,7 +99,12 @@ export default function ProfilePage() {
     const handleChangeAvatar = async (e) => {
         e.preventDefault();
         if (!avatarFile) return;
+        if (avatarFile.size > MAX_AVATAR_BYTES) {
+            setError("Profile image must be 10 MB or less.");
+            return;
+        }
         setError("");
+        setStorageFullError(false);
         setSuccess("");
         setLoading(true);
         try {
@@ -104,7 +117,34 @@ export default function ProfilePage() {
             setAvatarFile(null);
             setAvatarPreview(null);
         } catch (err) {
-            setError(err.message);
+            const isFull =
+                err.status === 507 ||
+                err.errors?.some((item) => item?.code === "STORAGE_FULL") ||
+                /storage is full|quota|credit/i.test(err.message || "");
+            setStorageFullError(isFull);
+            setError(
+                isFull
+                    ? "Cloud storage is full. Please delete some previous photos, videos, or files first, then try again."
+                    : err.message
+            );
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleRemoveAvatar = async () => {
+        setError("");
+        setStorageFullError(false);
+        setSuccess("");
+        setLoading(true);
+        try {
+            const res = await api.delete("/users/change-avatar");
+            updateUser(res.data);
+            setAvatarFile(null);
+            setAvatarPreview(null);
+            setSuccess("Profile picture removed from cloud storage.");
+        } catch (err) {
+            setError(err.message || "Failed to remove profile picture");
         } finally {
             setLoading(false);
         }
@@ -152,11 +192,19 @@ export default function ProfilePage() {
     };
 
     const handleAvatarSelect = (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            setAvatarFile(file);
-            setAvatarPreview(URL.createObjectURL(file));
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        if (file.size > MAX_AVATAR_BYTES) {
+            setError("Profile image must be 10 MB or less.");
+            setAvatarFile(null);
+            setAvatarPreview(null);
+            return;
         }
+        setError("");
+        setStorageFullError(false);
+        setAvatarFile(file);
+        setAvatarPreview(URL.createObjectURL(file));
     };
 
     const statusBadge = !isConnected
@@ -182,7 +230,7 @@ export default function ProfilePage() {
                     <button
                         type="button"
                         aria-label="Back to chats"
-                        onClick={() => navigate("/home")}
+                        onClick={() => navigateBackOrHome(navigate)}
                         className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full hover:bg-light-on-primary/10 transition-colors cursor-pointer"
                     >
                         <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
@@ -198,9 +246,22 @@ export default function ProfilePage() {
             <main className="flex-1 bg-light-surface flex flex-col items-center md:justify-center p-page-margin md:p-gutter-xl pt-gutter-lg gap-gutter-lg">
                 <div className="w-full max-w-lg flex flex-col gap-gutter-lg">
                     {error && (
-                        <div className="px-gutter-md py-gutter-sm rounded-md bg-light-error-container text-light-on-error-container font-body text-body-md flex items-center gap-gutter-sm">
-                            <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">error</span>
-                            <span>{error}</span>
+                        <div className="px-gutter-md py-gutter-sm rounded-md bg-light-error-container text-light-on-error-container font-body text-body-md flex flex-col gap-2">
+                            <div className="flex items-center gap-gutter-sm">
+                                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">error</span>
+                                <span>{error}</span>
+                            </div>
+                            {storageFullError && (
+                                <div className="flex justify-end">
+                                    <button
+                                        type="button"
+                                        onClick={() => setMediaModalOpen(true)}
+                                        className="px-3 py-1.5 rounded-full bg-light-on-error-container text-white font-label text-label-sm cursor-pointer"
+                                    >
+                                        Delete Previous Photos / Files
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     )}
                     {success && (
@@ -385,7 +446,7 @@ export default function ProfilePage() {
 
                                 {editMode === "avatar" && (
                                     <form onSubmit={handleChangeAvatar} className="flex flex-col gap-gutter-md">
-                                        <div className="flex items-center gap-gutter-md">
+                                        <div className="flex flex-wrap items-center gap-gutter-md">
                                             <div className="w-16 h-16 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center overflow-hidden shrink-0">
                                                 {avatarPreview ? (
                                                     <img src={avatarPreview} alt="Preview" className="w-full h-full object-cover" />
@@ -395,11 +456,35 @@ export default function ProfilePage() {
                                                     <span className="font-display text-headline-md">{getInitial(user?.display_name || user?.username)}</span>
                                                 )}
                                             </div>
-                                            <label className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-high font-label text-label-md cursor-pointer transition-colors">
-                                                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">upload</span>
-                                                <span>Choose Photo</span>
-                                                <input type="file" accept="image/*" onChange={handleAvatarSelect} hidden />
-                                            </label>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <label className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-high font-label text-label-md cursor-pointer transition-colors">
+                                                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">upload</span>
+                                                    <span>Choose Photo</span>
+                                                    <input type="file" accept="image/*" onChange={handleAvatarSelect} hidden />
+                                                </label>
+                                                {user?.avatar && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={loading}
+                                                        onClick={handleRemoveAvatar}
+                                                        className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-error-container text-light-on-error-container font-label text-label-md hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                                    >
+                                                        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">delete</span>
+                                                        <span>Remove Photo</span>
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center justify-between text-label-sm font-label text-light-on-surface-variant">
+                                            <span>Max photo size: 10 MB (JPG, PNG, WEBP)</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setMediaModalOpen(true)}
+                                                className="text-light-primary hover:underline cursor-pointer"
+                                            >
+                                                Manage uploaded media
+                                            </button>
                                         </div>
 
                                         <button
@@ -647,6 +732,17 @@ export default function ProfilePage() {
                     )}
                 </div>
             </main>
+
+            <MediaManagerModal
+                open={mediaModalOpen}
+                onClose={() => setMediaModalOpen(false)}
+                storageFullPrompt={storageFullError}
+                onDeleted={() => {
+                    setStorageFullError(false);
+                    setError("");
+                    setSuccess("Media removed from cloud storage. You can try uploading again.");
+                }}
+            />
         </div>
     );
 }

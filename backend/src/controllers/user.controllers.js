@@ -365,6 +365,27 @@ const changeAvatar = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, updated[0], "Avatar updated successfully"));
 });
 
+const deleteAvatar = asyncHandler(async (req, res) => {
+    const currentUser = await sql`
+        SELECT avatar_public_id FROM users WHERE id = ${req.user.id}
+    `;
+
+    if (currentUser[0]?.avatar_public_id) {
+        await deleteFromCloudinary(currentUser[0].avatar_public_id, "image").catch(() => {});
+    }
+
+    const updated = await sql`
+        UPDATE users SET avatar = NULL, avatar_public_id = NULL
+        WHERE id = ${req.user.id}
+        RETURNING id, username, display_name, email, avatar, bio, phone,
+                  COALESCE(show_online_status, TRUE) AS show_online_status,
+                  COALESCE(show_last_seen, TRUE) AS show_last_seen,
+                  last_seen, created_at, updated_at
+    `;
+
+    return res.status(200).json(new ApiResponse(200, updated[0], "Avatar removed successfully"));
+});
+
 const changePassword = asyncHandler(async (req, res) => {
     const { currentPassword, newPassword } = req.body || {};
 
@@ -423,6 +444,7 @@ export {
     updateProfile,
     updatePrivacy,
     changeAvatar,
+    deleteAvatar,
     changePassword,
     searchUsers
 };

@@ -79,7 +79,10 @@ async function request(endpoint, options = {}) {
         throw new Error(`Server error (${res.status})`);
     }
     if (!res.ok) {
-        throw new Error(json.message || "Request failed");
+        const err = new Error(json.message || "Request failed");
+        err.status = res.status;
+        err.errors = json.errors || [];
+        throw err;
     }
     return json;
 }
@@ -148,6 +151,7 @@ async function uploadChatMedia(chatId, formData, { onProgress, signal } = {}) {
                 } else {
                     const err = new Error(json?.message || `Upload failed (${xhr.status})`);
                     err.status = xhr.status;
+                    err.errors = json?.errors || [];
                     reject(err);
                 }
             };

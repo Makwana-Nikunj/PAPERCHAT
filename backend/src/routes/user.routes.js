@@ -9,6 +9,7 @@ import {
     updateProfile,
     updatePrivacy,
     changeAvatar,
+    deleteAvatar,
     changePassword,
     searchUsers
 } from "../controllers/user.controllers.js";
@@ -31,11 +32,9 @@ router.route("/me").get(verifyJwt, getCurrentUser);
 router.route("/profile").patch(verifyJwt, updateProfile);
 router.route("/privacy").patch(verifyJwt, updatePrivacy);
 router.route("/change-username").patch(verifyJwt, changeUsername);
-router.route("/change-avatar").patch(
-    verifyJwt,
-    upload.fields([{ name: "avatar", maxCount: 1 }]),
-    changeAvatar
-);
+router.route("/change-avatar")
+    .patch(verifyJwt, upload.fields([{ name: "avatar", maxCount: 1 }]), changeAvatar)
+    .delete(verifyJwt, deleteAvatar);
 router.route("/change-password").patch(verifyJwt, changePassword);
 router.route("/search").get(verifyJwt, searchUsers);
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { useVideoCall } from "../context/useVideoCall";
 import { useDraggablePosition } from "../hooks/useDraggablePosition";
+import { useEnsureHomeBackEntry } from "../hooks/useMobileBack";
 
 function formatCallDuration(sec) {
     const m = Math.floor(sec / 60);
@@ -11,6 +12,7 @@ function formatCallDuration(sec) {
 
 export default function VideoCallPage() {
     const navigate = useNavigate();
+    useEnsureHomeBackEntry();
     const location = useLocation();
     const { chatId } = useParams();
 

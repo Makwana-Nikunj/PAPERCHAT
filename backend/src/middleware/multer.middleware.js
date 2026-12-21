@@ -56,7 +56,7 @@ export const upload = multer({
     storage,
     fileFilter: imageFileFilter,
     limits: {
-        fileSize: 50 * 1024 * 1024,
+        fileSize: 10 * 1024 * 1024, // 10MB max for profile images
     },
 });
 
@@ -64,7 +64,7 @@ export const uploadMedia = multer({
     storage,
     fileFilter: mediaFileFilter,
     limits: {
-        fileSize: 500 * 1024 * 1024, // 500MB limit for video/media files
+        fileSize: 100 * 1024 * 1024, // 100MB max (matches Cloudinary Free Tier video/audio cap)
         files: 10,
     },
 });

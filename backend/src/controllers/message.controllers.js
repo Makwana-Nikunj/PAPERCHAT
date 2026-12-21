@@ -3,7 +3,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
-import { uploadOnCloudinary, deleteFromCloudinary } from "../utils/cloudinary.js";
+import { uploadOnCloudinary, deleteFromCloudinary, deleteAttachmentsFromCloudinary, mapMediaTypeToResourceType } from "../utils/cloudinary.js";
 import { getIO, isSocketConnectedForUser } from "../sockets/chat.sockets.js";
 import { sendPushToUser } from "../utils/push.js";
 
@@ -636,6 +636,27 @@ const editMessage = async (userId, messageId, content) => {
     return { message: updated, chatId: existing[0].chat_id };
 };
 
+const cleanupDeletedForBoth = async (messageIds = []) => {
+    const cleanIds = [...new Set((Array.isArray(messageIds) ? messageIds : [messageIds]).map(Number).filter(Boolean))];
+    if (cleanIds.length === 0) return;
+
+    const orphanedAttachments = await sql`
+        SELECT ma.id, ma.public_id, ma.media_type
+        FROM message_attachments ma
+        JOIN messages m ON ma.message_id = m.id
+        JOIN chats c ON m.chat_id = c.id
+        WHERE m.id = ANY(${cleanIds}::int[])
+          AND c.user1_id = ANY(COALESCE(m.deleted_for, '{}'))
+          AND c.user2_id = ANY(COALESCE(m.deleted_for, '{}'))
+    `;
+
+    if (orphanedAttachments.length === 0) return;
+
+    await deleteAttachmentsFromCloudinary(orphanedAttachments);
+    const attIds = orphanedAttachments.map((a) => a.id);
+    await sql`DELETE FROM message_attachments WHERE id = ANY(${attIds}::int[])`;
+};
+
 const deleteMessagesForMe = async (userId, messageIds) => {
     const cleanIds = [...new Set((Array.isArray(messageIds) ? messageIds : [messageIds]).map(Number).filter(Boolean))];
     if (cleanIds.length === 0) return [];
@@ -651,7 +672,9 @@ const deleteMessagesForMe = async (userId, messageIds) => {
         RETURNING m.id
     `;
 
-    return updated.map((r) => r.id);
+    const deletedIds = updated.map((r) => r.id);
+    await cleanupDeletedForBoth(deletedIds);
+    return deletedIds;
 };
 
 const deleteMessagesForEveryone = async (userId, messageIds) => {
@@ -674,6 +697,10 @@ const deleteMessagesForEveryone = async (userId, messageIds) => {
     if (updated.length === 0) return [];
 
     const affectedIds = updated.map((r) => r.id);
+    const attachmentsToRemove = await sql`
+        SELECT public_id, media_type FROM message_attachments WHERE message_id = ANY(${affectedIds}::int[])
+    `;
+    await deleteAttachmentsFromCloudinary(attachmentsToRemove);
     await sql`DELETE FROM message_reactions WHERE message_id = ANY(${affectedIds}::int[])`;
     await sql`DELETE FROM message_attachments WHERE message_id = ANY(${affectedIds}::int[])`;
 
@@ -685,6 +712,96 @@ const deleteMessagesForEveryone = async (userId, messageIds) => {
 
     return Array.from(byChat.entries()).map(([chatId, ids]) => ({ chatId, messageIds: ids }));
 };
+
+const getMyMedia = asyncHandler(async (req, res) => {
+    const userId = req.user?.id;
+    const rows = await sql`
+        SELECT
+            ma.id,
+            ma.message_id,
+            m.chat_id,
+            ma.url,
+            ma.public_id,
+            ma.media_type,
+            ma.mime_type,
+            ma.file_name,
+            COALESCE(ma.file_size, 0)::bigint AS file_size,
+            ma.duration_seconds,
+            ma.created_at,
+            CASE
+                WHEN c.user1_id = ${userId} THEN COALESCE(NULLIF(u2.display_name, ''), u2.username)
+                ELSE COALESCE(NULLIF(u1.display_name, ''), u1.username)
+            END AS partner_name
+        FROM message_attachments ma
+        JOIN messages m ON ma.message_id = m.id
+        JOIN chats c ON m.chat_id = c.id
+        JOIN users u1 ON c.user1_id = u1.id
+        JOIN users u2 ON c.user2_id = u2.id
+        WHERE m.sender_id = ${userId}
+          AND COALESCE(m.deleted_for_everyone, FALSE) = FALSE
+        ORDER BY ma.created_at DESC
+    `;
+
+    const totalBytes = rows.reduce((sum, r) => sum + Number(r.file_size || 0), 0);
+    return res.status(200).json(new ApiResponse(200, { items: rows, totalBytes }, "Uploaded media fetched"));
+});
+
+const deleteMyMediaAttachment = asyncHandler(async (req, res) => {
+    const { attachmentId } = req.params || {};
+    const userId = req.user?.id;
+
+    if (!attachmentId) throw new ApiError(400, "Attachment ID is required");
+
+    const rows = await sql`
+        SELECT ma.id, ma.public_id, ma.media_type, ma.message_id, m.chat_id, m.sender_id, m.content
+        FROM message_attachments ma
+        JOIN messages m ON ma.message_id = m.id
+        WHERE ma.id = ${attachmentId}
+    `;
+
+    if (rows.length === 0) throw new ApiError(404, "Media attachment not found");
+    const target = rows[0];
+
+    if (Number(target.sender_id) !== Number(userId)) {
+        throw new ApiError(403, "You can only delete your own uploaded files");
+    }
+
+    if (target.public_id) {
+        await deleteFromCloudinary(target.public_id, mapMediaTypeToResourceType(target.media_type));
+    }
+
+    await sql`DELETE FROM message_attachments WHERE id = ${target.id}`;
+
+    const remaining = await sql`
+        SELECT id FROM message_attachments WHERE message_id = ${target.message_id}
+    `;
+
+    const io = getIO();
+    if (remaining.length === 0 && !String(target.content || "").trim()) {
+        await sql`
+            UPDATE messages
+            SET deleted_for_everyone = TRUE,
+                content = 'This message was deleted',
+                message_type = 'text',
+                is_pinned = FALSE,
+                pinned_by = NULL,
+                pinned_at = NULL
+            WHERE id = ${target.message_id}
+        `;
+        await sql`DELETE FROM message_reactions WHERE message_id = ${target.message_id}`;
+        io?.to(String(target.chat_id)).emit("messages_deleted_for_everyone", {
+            chatId: target.chat_id,
+            messageIds: [target.message_id],
+        });
+    } else {
+        const updatedMsg = await getEnrichedMessageById(target.message_id);
+        if (updatedMsg) {
+            io?.to(String(target.chat_id)).emit("message_updated", updatedMsg);
+        }
+    }
+
+    return res.status(200).json(new ApiResponse(200, { deletedId: Number(attachmentId) }, "Media deleted from cloud storage"));
+});
 
 const deleteMessage = async (userId, messageId) => {
     const res = await deleteMessagesForEveryone(userId, [messageId]);
@@ -776,9 +893,12 @@ export {
     markChatDelivered,
     markChatRead,
     editMessage,
+    cleanupDeletedForBoth,
     deleteMessagesForMe,
     deleteMessagesForEveryone,
     deleteMessage,
+    getMyMedia,
+    deleteMyMediaAttachment,
     toggleReaction,
     togglePinMessage,
     formatAttachmentLabel,

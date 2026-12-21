@@ -2,10 +2,12 @@ import { useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useChat } from "../context/ChatContext";
 import { useVideoCall } from "../context/useVideoCall";
+import { useEnsureHomeBackEntry, navigateBackOrHome } from "../hooks/useMobileBack";
 import ChatThread from "../components/ChatThread";
 
 export default function ChatPage() {
     const navigate = useNavigate();
+    useEnsureHomeBackEntry();
     const { chatId } = useParams();
     const location = useLocation();
     const { chats, loadMessages, markChatRead } = useChat();
@@ -85,7 +87,7 @@ export default function ChatPage() {
         <div className="app-viewport-shell w-full flex flex-col bg-whatsapp-sand text-light-on-surface font-body antialiased overflow-hidden">
             <ChatThread
                 chat={chat}
-                onBack={() => navigate("/home")}
+                onBack={() => navigateBackOrHome(navigate)}
                 showBackAlways
                 onStartCall={handleStartCall}
                 callStatus={callStatus}
