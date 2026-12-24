@@ -1,6 +1,7 @@
 import { getChatByIdForUser } from "../controllers/message.controllers.js";
 import { createCallLogEntry } from "../controllers/call.controllers.js";
 import { sendPushToUser } from "../utils/push.js";
+import { sendIncomingCallFcm, sendCallEndedFcm } from "../utils/fcm.js";
 import { sql } from "../db/index.js";
 
 // Active call sessions keyed by String(chatId)
@@ -75,8 +76,14 @@ const initCallSocket = (io, socket) => {
 
         // Clean up any stale session for this chat
         if (callSessions.has(chatKey)) {
+            const stale = callSessions.get(chatKey);
+            if (stale?.callId) {
+                sendCallEndedFcm(stale.calleeId, { callId: stale.callId, chatId: stale.chatId });
+            }
             await finalizeCallSession(io, chatKey, "cancelled");
         }
+
+        const callId = `${chatId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
         const ringTimeout = setTimeout(async () => {
             const current = callSessions.get(chatKey);
@@ -86,7 +93,9 @@ const initCallSocket = (io, socket) => {
                     chatId: Number(chatId),
                     from: current.callerId,
                     callType: current.callType,
+                    callId: current.callId,
                 });
+                sendCallEndedFcm(current.calleeId, { callId: current.callId, chatId: current.chatId });
                 sendPushToUser(current.calleeId, {
                     type: "missed_calls",
                     chatId: Number(chatId),
@@ -99,6 +108,7 @@ const initCallSocket = (io, socket) => {
         }, 45000);
 
         callSessions.set(chatKey, {
+            callId,
             chatId: Number(chatId),
             callerId: userId,
             calleeId,
@@ -110,12 +120,12 @@ const initCallSocket = (io, socket) => {
             disconnectTimers: new Map(),
         });
 
-        console.log(`[CALL] User ${userId} calling chatId ${chatId} (${type})`);
+        console.log(`[CALL] User ${userId} calling chatId ${chatId} (${type}, callId=${callId})`);
 
-        // Signal "ringing" if callee room is open, and always dispatch Web Push for backgrounded mobile browsers
+        // Signal "ringing" if callee room is open, and always dispatch Web Push + high-priority FCM CallKit push
         const calleeRoom = io.sockets.adapter.rooms.get(String(calleeId));
         if (calleeRoom && calleeRoom.size > 0) {
-            socket.emit("call_ringing", { chatId: Number(chatId) });
+            socket.emit("call_ringing", { chatId: Number(chatId), callId });
         }
 
         sql`SELECT COALESCE(NULLIF(display_name, ''), username) AS name FROM users WHERE id = ${userId}`
@@ -128,6 +138,13 @@ const initCallSocket = (io, socket) => {
                     body: `Incoming ${type} call`,
                     url: "/home",
                 });
+                sendIncomingCallFcm(calleeId, {
+                    callId,
+                    chatId: Number(chatId),
+                    callerId: userId,
+                    callerName,
+                    hasVideo: type === "video",
+                });
             })
             .catch(() => {});
 
@@ -135,6 +152,7 @@ const initCallSocket = (io, socket) => {
             from: userId,
             chatId: Number(chatId),
             callType: type,
+            callId,
         });
     });
 
@@ -220,7 +238,13 @@ const initCallSocket = (io, socket) => {
     socket.on("call_rejected", async ({ chatId, reason = "declined" }) => {
         if (!chatId) return;
         const chatKey = String(chatId);
+        const session = callSessions.get(chatKey);
         console.log(`[CALL] User ${userId} rejected call in chatId ${chatId} (${reason})`);
+
+        if (session?.callId) {
+            const otherId = Number(session.callerId) === Number(userId) ? session.calleeId : session.callerId;
+            sendCallEndedFcm(otherId, { callId: session.callId, chatId: session.chatId });
+        }
 
         socket.to(chatKey).emit("call_rejected", {
             from: userId,
@@ -236,11 +260,17 @@ const initCallSocket = (io, socket) => {
         const session = callSessions.get(chatKey);
         console.log(`[CALL] User ${userId} ended call in chatId ${chatId}`);
 
+        if (session?.callId) {
+            const otherId = Number(session.callerId) === Number(userId) ? session.calleeId : session.callerId;
+            sendCallEndedFcm(otherId, { callId: session.callId, chatId: session.chatId });
+        }
+
         if (session && session.status === "ringing") {
             socket.to(chatKey).emit("call_missed", {
                 chatId: Number(chatId),
                 from: session.callerId,
                 callType: session.callType,
+                callId: session.callId,
             });
             socket.to(chatKey).emit("call_ended", { from: userId });
             await finalizeCallSession(io, chatKey, "missed");
@@ -271,6 +301,10 @@ const initCallSocket = (io, socket) => {
                     const current = callSessions.get(chatKey);
                     if (!current) return;
                     console.log(`[CALL] Grace timer expired for user ${userId} in chatId ${current.chatId}`);
+                    if (current.callId) {
+                        const otherId = Number(current.callerId) === Number(userId) ? current.calleeId : current.callerId;
+                        sendCallEndedFcm(otherId, { callId: current.callId, chatId: current.chatId });
+                    }
                     io.to(chatKey).emit("call_ended", { from: userId });
                     await finalizeCallSession(io, chatKey, current.status === "ringing" ? "missed" : "completed");
                 }, 30000);
@@ -281,4 +315,33 @@ const initCallSocket = (io, socket) => {
     });
 };
 
-export { initCallSocket };
+const getActiveCallSession = (chatId) => {
+    const session = callSessions.get(String(chatId));
+    if (!session) return null;
+    return {
+        callId: session.callId,
+        chatId: session.chatId,
+        callerId: session.callerId,
+        calleeId: session.calleeId,
+        callType: session.callType,
+        status: session.status,
+    };
+};
+
+const rejectCallSessionFromRest = async (io, userId, chatId, reason = "declined") => {
+    const chatKey = String(chatId);
+    const session = callSessions.get(chatKey);
+    if (!session) return false;
+    if (Number(session.callerId) !== Number(userId) && Number(session.calleeId) !== Number(userId)) {
+        return false;
+    }
+    const otherId = Number(session.callerId) === Number(userId) ? session.calleeId : session.callerId;
+    if (session.callId) {
+        sendCallEndedFcm(otherId, { callId: session.callId, chatId: session.chatId });
+    }
+    io?.to(chatKey).emit("call_rejected", { from: userId, reason });
+    await finalizeCallSession(io, chatKey, "rejected");
+    return true;
+};
+
+export { initCallSocket, getActiveCallSession, rejectCallSessionFromRest };

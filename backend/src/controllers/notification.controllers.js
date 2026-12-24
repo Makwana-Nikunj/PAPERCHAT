@@ -145,6 +145,36 @@ const unmuteChat = asyncHandler(async (req, res) => {
         .json(new ApiResponse(200, { chatId: Number(chatId), is_muted: false, muted_until: null }, "Conversation unmuted"));
 });
 
+const registerFcmToken = asyncHandler(async (req, res) => {
+    const { token, platform = "android" } = req.body || {};
+    if (!token || typeof token !== "string") {
+        throw new ApiError(400, "Valid FCM token is required");
+    }
+
+    await sql`
+        INSERT INTO fcm_tokens (user_id, token, platform, updated_at)
+        VALUES (${req.user.id}, ${token.trim()}, ${String(platform || "android").slice(0, 20)}, NOW())
+        ON CONFLICT (token)
+        DO UPDATE SET user_id = EXCLUDED.user_id, platform = EXCLUDED.platform, updated_at = NOW()
+    `;
+
+    return res.status(200).json(new ApiResponse(200, { registered: true }, "FCM token saved"));
+});
+
+const unregisterFcmToken = asyncHandler(async (req, res) => {
+    const { token } = req.body || {};
+    if (token) {
+        await sql`
+            DELETE FROM fcm_tokens
+            WHERE user_id = ${req.user.id} AND token = ${String(token).trim()}
+        `;
+    } else {
+        await sql`DELETE FROM fcm_tokens WHERE user_id = ${req.user.id}`;
+    }
+
+    return res.status(200).json(new ApiResponse(200, { registered: false }, "FCM token removed"));
+});
+
 export {
     getVapidKey,
     getNotificationPreferences,
@@ -153,4 +183,6 @@ export {
     unsubscribePush,
     muteChat,
     unmuteChat,
+    registerFcmToken,
+    unregisterFcmToken,
 };

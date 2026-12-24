@@ -3,8 +3,10 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { useNotifications } from "../context/NotificationContext";
+import { useVideoCall } from "../context/useVideoCall";
 import { NOTIFICATION_SOUNDS, playNotificationSound } from "../utils/notificationSound";
 import { api } from "../services/api";
+import { isNativeAndroid } from "../services/nativeCallKit";
 import { useEnsureHomeBackEntry, useHistoryBackOverlay, navigateBackOrHome } from "../hooks/useMobileBack";
 import MediaManagerModal from "../components/MediaManagerModal";
 
@@ -25,6 +27,13 @@ export default function ProfilePage() {
         enablePushNotifications,
         disablePushNotifications,
     } = useNotifications();
+    const {
+        fcmRegistered,
+        fullScreenIntentAllowed,
+        refreshFullScreenIntent,
+        openFullScreenSettings,
+    } = useVideoCall();
+    const onNativeAndroid = isNativeAndroid();
 
     const [editMode, setEditMode] = useState(() => searchParams.get("tab") || null);
     const [displayName, setDisplayName] = useState(user?.display_name || "");
@@ -554,58 +563,100 @@ export default function ProfilePage() {
 
                                 {editMode === "notifications" && (
                                     <div className="flex flex-col gap-gutter-md">
-                                        {/* Web Push when app is closed (FR-120) */}
-                                        <div className="flex items-center justify-between gap-gutter-md py-gutter-xs">
-                                            <div className="flex flex-col">
-                                                <span className="font-title text-title-md text-light-on-surface">
-                                                    Background Push Notifications
-                                                </span>
-                                                <span className="font-body text-body-md text-light-on-surface-variant">
-                                                    {pushSupported
-                                                        ? pushSubscribed
-                                                            ? "Active even when Chattly is closed"
-                                                            : `Permission: ${pushPermission}`
-                                                        : "Not supported in this browser"}
-                                                </span>
+                                        {onNativeAndroid ? (
+                                            <div className="p-3 rounded-lg bg-light-surface-container-low border border-light-outline-variant/60 flex flex-col gap-2">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="font-title text-title-md text-light-on-surface">
+                                                        Android Native Call Ringing (FCM)
+                                                    </span>
+                                                    <span
+                                                        className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${
+                                                            fcmRegistered
+                                                                ? "bg-accent-soft text-light-primary"
+                                                                : "bg-light-surface-container text-light-on-surface-variant"
+                                                        }`}
+                                                    >
+                                                        {fcmRegistered ? "Registered" : "Connecting..."}
+                                                    </span>
+                                                </div>
+                                                <p className="font-body text-body-md text-light-on-surface-variant">
+                                                    {fullScreenIntentAllowed
+                                                        ? "Lock-screen full-screen incoming call alert is enabled."
+                                                        : "Android 14+ full-screen call permission is off. Locked screens will only show a banner until enabled."}
+                                                </p>
+                                                {!fullScreenIntentAllowed && (
+                                                    <div className="flex flex-wrap gap-2 pt-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openFullScreenSettings()}
+                                                            className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                                                        >
+                                                            Allow Full-Screen Calls
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => refreshFullScreenIntent()}
+                                                            className="px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-sm cursor-pointer"
+                                                        >
+                                                            Re-check
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </div>
-                                            <button
-                                                type="button"
-                                                role="switch"
-                                                aria-checked={Boolean(preferences.push_enabled && pushSubscribed)}
-                                                disabled={!pushSupported || loading}
-                                                onClick={async () => {
-                                                    setError("");
-                                                    setSuccess("");
-                                                    setLoading(true);
-                                                    try {
-                                                        if (preferences.push_enabled && pushSubscribed) {
-                                                            await disablePushNotifications();
-                                                            setSuccess("Push notifications disabled");
-                                                        } else {
-                                                            await enablePushNotifications();
-                                                            setSuccess("Push notifications enabled!");
+                                        ) : (
+                                            /* Web Push when app is closed (FR-120) */
+                                            <div className="flex items-center justify-between gap-gutter-md py-gutter-xs">
+                                                <div className="flex flex-col">
+                                                    <span className="font-title text-title-md text-light-on-surface">
+                                                        Background Push Notifications
+                                                    </span>
+                                                    <span className="font-body text-body-md text-light-on-surface-variant">
+                                                        {pushSupported
+                                                            ? pushSubscribed
+                                                                ? "Active even when Chattly is closed"
+                                                                : `Permission: ${pushPermission}`
+                                                            : "Not supported in this browser"}
+                                                    </span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={Boolean(preferences.push_enabled && pushSubscribed)}
+                                                    disabled={!pushSupported || loading}
+                                                    onClick={async () => {
+                                                        setError("");
+                                                        setSuccess("");
+                                                        setLoading(true);
+                                                        try {
+                                                            if (preferences.push_enabled && pushSubscribed) {
+                                                                await disablePushNotifications();
+                                                                setSuccess("Push notifications disabled");
+                                                            } else {
+                                                                await enablePushNotifications();
+                                                                setSuccess("Push notifications enabled!");
+                                                            }
+                                                        } catch (err) {
+                                                            setError(err.message);
+                                                        } finally {
+                                                            setLoading(false);
                                                         }
-                                                    } catch (err) {
-                                                        setError(err.message);
-                                                    } finally {
-                                                        setLoading(false);
-                                                    }
-                                                }}
-                                                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                                                    preferences.push_enabled && pushSubscribed
-                                                        ? "bg-light-primary"
-                                                        : "bg-light-outline-variant"
-                                                }`}
-                                            >
-                                                <span
-                                                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                                    }}
+                                                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
                                                         preferences.push_enabled && pushSubscribed
-                                                            ? "translate-x-6"
-                                                            : "translate-x-1"
+                                                            ? "bg-light-primary"
+                                                            : "bg-light-outline-variant"
                                                     }`}
-                                                />
-                                            </button>
-                                        </div>
+                                                >
+                                                    <span
+                                                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                                            preferences.push_enabled && pushSubscribed
+                                                                ? "translate-x-6"
+                                                                : "translate-x-1"
+                                                        }`}
+                                                    />
+                                                </button>
+                                            </div>
+                                        )}
 
                                         {/* Customize notification sound (FR-118) */}
                                         <div className="border-t border-light-outline-variant/40 pt-gutter-md flex flex-col gap-gutter-xs">

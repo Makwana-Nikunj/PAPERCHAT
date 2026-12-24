@@ -269,6 +269,23 @@ const connectDB = async () => {
     `;
 
     // ===============================
+    // FCM TOKENS (CAPACITOR NATIVE CALLS)
+    // ===============================
+    await sql`
+      CREATE TABLE IF NOT EXISTS fcm_tokens (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        token TEXT NOT NULL UNIQUE,
+        platform VARCHAR(20) DEFAULT 'android',
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_fcm_tokens_user_id ON fcm_tokens(user_id);
+    `;
+
+    // ===============================
     // MESSAGE REACTIONS TABLE
     // ===============================
     await sql`

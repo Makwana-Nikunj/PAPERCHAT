@@ -1,6 +1,7 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { lazy, Suspense, useEffect } from "react";
 import { useAuth } from "./context/AuthContext";
+import { useVideoCall } from "./context/useVideoCall";
+import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import CallPiPOverlay from "./components/CallPiPOverlay";
@@ -44,6 +45,23 @@ function PublicRoute({ children }) {
 }
 
 function App() {
+  const navigate = useNavigate();
+  const { nativeCallNavigation, clearNativeCallNavigation } = useVideoCall();
+
+  useEffect(() => {
+    if (nativeCallNavigation?.chatId) {
+      const target = nativeCallNavigation;
+      clearNativeCallNavigation();
+      navigate(`/call/${target.chatId}`, {
+        state: {
+          partnerName: target.partnerName,
+          partnerAvatar: target.partnerAvatar,
+          callType: target.callType,
+        },
+      });
+    }
+  }, [nativeCallNavigation, clearNativeCallNavigation, navigate]);
+
   useEffect(() => {
     const updateViewportHeight = () => {
       const vv = window.visualViewport;

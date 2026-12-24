@@ -1,0 +1,8 @@
+{
+  "appId": "com.chattly.app",
+  "appName": "Chattly",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

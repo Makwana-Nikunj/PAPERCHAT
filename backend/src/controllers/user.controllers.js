@@ -116,7 +116,7 @@ const registerUser = asyncHandler(async (req, res) => {
         .status(201)
         .cookie("accessToken", accessToken, accessCookieOptions)
         .cookie("refreshToken", refreshToken, refreshCookieOptions)
-        .json(new ApiResponse(201, { user: newUser[0], accessToken }, "User registered successfully"));
+        .json(new ApiResponse(201, { user: newUser[0], accessToken, refreshToken }, "User registered successfully"));
 });
 
 const loginUser = asyncHandler(async (req, res) => {
@@ -152,7 +152,7 @@ const loginUser = asyncHandler(async (req, res) => {
         .status(200)
         .cookie("accessToken", accessToken, accessCookieOptions)
         .cookie("refreshToken", refreshToken, refreshCookieOptions)
-        .json(new ApiResponse(200, { user: userWithoutPassword, accessToken }, "Login successful"));
+        .json(new ApiResponse(200, { user: userWithoutPassword, accessToken, refreshToken }, "Login successful"));
 });
 
 const logoutUser = asyncHandler(async (req, res) => {
@@ -193,7 +193,7 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
         .status(200)
         .cookie("accessToken", accessToken, accessCookieOptions)
         .cookie("refreshToken", refreshToken, refreshCookieOptions)
-        .json(new ApiResponse(200, { accessToken }, "Access token refreshed"));
+        .json(new ApiResponse(200, { accessToken, refreshToken }, "Access token refreshed"));
 });
 
 // ============================================

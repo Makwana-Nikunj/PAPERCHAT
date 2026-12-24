@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
-import { api, getAccessToken, setAccessToken } from "../services/api";
+import { api, getAccessToken, setAccessToken, setRefreshToken } from "../services/api";
 
 const AuthContext = createContext(null);
 
@@ -27,6 +27,7 @@ export function AuthProvider({ children }) {
     const login = useCallback(async (email, password) => {
         const res = await api.post("/users/login", { email, password });
         setAccessToken(res.data.accessToken);
+        if (res.data.refreshToken) setRefreshToken(res.data.refreshToken);
         setUser(res.data.user);
         return res.data.user;
     }, []);
@@ -34,6 +35,7 @@ export function AuthProvider({ children }) {
     const register = useCallback(async (formData) => {
         const res = await api.post("/users/register", formData);
         setAccessToken(res.data.accessToken);
+        if (res.data.refreshToken) setRefreshToken(res.data.refreshToken);
         setUser(res.data.user);
         return res.data.user;
     }, []);
@@ -45,6 +47,7 @@ export function AuthProvider({ children }) {
             // ignore
         }
         setAccessToken(null);
+        setRefreshToken(null);
         setUser(null);
     }, []);
 

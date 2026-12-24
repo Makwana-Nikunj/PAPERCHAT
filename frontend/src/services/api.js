@@ -15,23 +15,42 @@ function setAccessToken(token) {
     }
 }
 
+function getRefreshToken() {
+    return localStorage.getItem("refreshToken");
+}
+
+function setRefreshToken(token) {
+    if (token) {
+        localStorage.setItem("refreshToken", token);
+    } else {
+        localStorage.removeItem("refreshToken");
+    }
+}
+
 let refreshPromise = null;
 
 async function refreshToken() {
     if (refreshPromise) return refreshPromise;
     refreshPromise = (async () => {
         try {
+            const savedRefresh = getRefreshToken();
             const res = await fetch(`${BASE_URL}/users/refresh-token`, {
                 method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(savedRefresh ? { refreshToken: savedRefresh } : {}),
                 credentials: "include",
             });
             if (!res.ok) throw new Error("Refresh failed");
             const json = await res.json();
             const newToken = json.data?.accessToken;
             setAccessToken(newToken);
+            if (json.data?.refreshToken) {
+                setRefreshToken(json.data.refreshToken);
+            }
             return newToken;
         } catch {
             setAccessToken(null);
+            setRefreshToken(null);
             return null;
         } finally {
             refreshPromise = null;
@@ -222,4 +241,4 @@ async function downloadMediaWithProgress(url, fileName, onProgress) {
     setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
 }
 
-export { api, getAccessToken, setAccessToken, uploadChatMedia, downloadMediaWithProgress };
+export { api, getAccessToken, setAccessToken, getRefreshToken, setRefreshToken, uploadChatMedia, downloadMediaWithProgress };

@@ -10,7 +10,15 @@ const app = express();
 app.set("trust proxy", 1);
 const server = createServer(app);
 
-const defaultOrigins = ["http://localhost:5173", "http://localhost:5174", "https://paperchat-zeta.vercel.app"];
+const defaultOrigins = [
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "https://localhost",
+    "http://localhost",
+    "capacitor://localhost",
+    "https://paperchat-zeta.vercel.app",
+    "https://chattly-theta.vercel.app",
+];
 const allowedOrigins = process.env.CORS_ORIGIN
     ? [...defaultOrigins, ...process.env.CORS_ORIGIN.split(",").map(o => o.trim().replace(/\/$/, ""))]
     : defaultOrigins;

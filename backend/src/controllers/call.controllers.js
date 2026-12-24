@@ -2,6 +2,8 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
+import { getIO } from "../sockets/chat.sockets.js";
+import { getActiveCallSession, rejectCallSessionFromRest } from "../sockets/call.sockets.js";
 
 const getCallHistory = asyncHandler(async (req, res) => {
     const userId = req.user?.id;
@@ -69,4 +71,27 @@ const createCallLogEntry = async ({ chatId, callerId, calleeId, callType = "vide
     return row;
 };
 
-export { getCallHistory, clearCallLog, createCallLogEntry };
+const checkActiveCall = asyncHandler(async (req, res) => {
+    const { chatId } = req.params || {};
+    const userId = req.user?.id;
+    if (!chatId) throw new ApiError(400, "Chat ID is required");
+
+    const chatRows = await sql`
+        SELECT id FROM chats WHERE id = ${chatId} AND (user1_id = ${userId} OR user2_id = ${userId})
+    `;
+    if (chatRows.length === 0) throw new ApiError(403, "Unauthorized");
+
+    const session = getActiveCallSession(chatId);
+    return res.status(200).json(new ApiResponse(200, { active: Boolean(session), session }, "Call session status"));
+});
+
+const rejectIncomingCallRest = asyncHandler(async (req, res) => {
+    const { chatId } = req.params || {};
+    const userId = req.user?.id;
+    if (!chatId) throw new ApiError(400, "Chat ID is required");
+
+    const rejected = await rejectCallSessionFromRest(getIO(), userId, chatId);
+    return res.status(200).json(new ApiResponse(200, { rejected }, rejected ? "Call rejected" : "Call already ended"));
+});
+
+export { getCallHistory, clearCallLog, createCallLogEntry, checkActiveCall, rejectIncomingCallRest };

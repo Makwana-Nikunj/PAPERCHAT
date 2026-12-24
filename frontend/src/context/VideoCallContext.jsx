@@ -4,6 +4,20 @@ import { api } from "../services/api";
 import { useAuth } from "./AuthContext";
 import { useNotifications } from "./NotificationContext";
 import { playCallRingtoneBurst } from "../utils/notificationSound";
+import {
+    CallEndReason,
+    isNativePlatform,
+    isNativeAndroid,
+    getNativePlatformName,
+    initNativeCallKit,
+    teardownNativeCallKit,
+    bringAppToForeground,
+    reportNativeOutgoingCall,
+    reportNativeCallActive,
+    reportNativeEndCall,
+    checkAndroidFullScreenIntent,
+    openAndroidFullScreenIntentSettings,
+} from "../services/nativeCallKit";
 
 const VideoCallContext = createContext(null);
 export { VideoCallContext };
@@ -86,8 +100,12 @@ export function VideoCallProvider({ children }) {
     const [mediaPermissionHelp, setMediaPermissionHelp] = useState(null); // { message, micState, camState }
     const [acceptingCall, setAcceptingCall] = useState(false);
     const [activeCallChatId, setActiveCallChatId] = useState(null);
+    const [nativeCallNavigation, setNativeCallNavigation] = useState(null);
+    const [fcmRegistered, setFcmRegistered] = useState(false);
+    const [fullScreenIntentAllowed, setFullScreenIntentAllowed] = useState(true);
     const isAcceptingCallRef = useRef(false);
     const callAttemptIdRef = useRef(0);
+    const activeNativeCallIdRef = useRef(null);
 
     // Media & device controls
     const [isVideoEnabled, setIsVideoEnabled] = useState(true);
@@ -182,8 +200,13 @@ export function VideoCallProvider({ children }) {
     // -----------------------
     // Cleanup helper
     // -----------------------
-    const cleanupCall = useCallback(() => {
+    const cleanupCall = useCallback((nativeEndReason = CallEndReason.RemoteEnded) => {
         stopTimers();
+        if (activeNativeCallIdRef.current) {
+            const cId = activeNativeCallIdRef.current;
+            activeNativeCallIdRef.current = null;
+            reportNativeEndCall(cId, nativeEndReason);
+        }
         if (peerRef.current) {
             try {
                 peerRef.current.close();
@@ -610,6 +633,11 @@ export function VideoCallProvider({ children }) {
             sock.emit("join_chat", targetChatId);
             sock.emit("call_accepted", { chatId: targetChatId });
 
+            if (incomingCall.callId) {
+                activeNativeCallIdRef.current = incomingCall.callId;
+                reportNativeCallActive(incomingCall.callId);
+            }
+
             setIncomingCall(null);
             setCallActive(true);
             isAcceptingCallRef.current = false;
@@ -645,6 +673,117 @@ export function VideoCallProvider({ children }) {
         }
     }, [incomingCall, getMedia, ensureSocketReady, createPeer, checkMediaPermissions]);
 
+    // Accept an incoming call triggered natively via FCM + CallKit (even on cold start)
+    const acceptNativeCall = useCallback(
+        async ({ callId, chatId, hasVideo, callerName }) => {
+            if (!chatId || isAcceptingCallRef.current) return false;
+            isAcceptingCallRef.current = true;
+            setAcceptingCall(true);
+            setCallError(null);
+            activeNativeCallIdRef.current = callId || null;
+
+            const type = hasVideo ? "video" : "voice";
+            const attemptId = ++callAttemptIdRef.current;
+
+            try {
+                // Verify call session is still alive on backend (in case caller hung up during cold start)
+                const checkRes = await api.get(`/calls/active/${chatId}`).catch(() => null);
+                const isStillActive = checkRes?.data?.active;
+                const resolvedType =
+                    checkRes?.data?.session?.callType === "voice"
+                        ? "voice"
+                        : checkRes?.data?.session?.callType === "video"
+                          ? "video"
+                          : type;
+
+                if (checkRes && !isStillActive) {
+                    if (callId) reportNativeEndCall(callId, CallEndReason.Missed);
+                    activeNativeCallIdRef.current = null;
+                    isAcceptingCallRef.current = false;
+                    setAcceptingCall(false);
+                    setCallError("Call already ended.");
+                    return false;
+                }
+
+                await bringAppToForeground();
+
+                chatIdRef.current = Number(chatId);
+                setActiveCallChatId(Number(chatId));
+                isInitiatorRef.current = false;
+                callTypeRef.current = resolvedType;
+                setCallType(resolvedType);
+                setCallPartner({
+                    name: callerName || incomingCall?.callerName || "Friend",
+                    avatar: incomingCall?.callerAvatar || null,
+                });
+                setCallDuration(0);
+                setCallStatus("connecting");
+
+                const stream = await getMedia(resolvedType);
+                if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    isAcceptingCallRef.current = false;
+                    setAcceptingCall(false);
+                    return false;
+                }
+
+                const sock = await ensureSocketReady();
+                if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    isAcceptingCallRef.current = false;
+                    setAcceptingCall(false);
+                    return false;
+                }
+
+                const peer = createPeer();
+                stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+
+                sock.emit("join_chat", Number(chatId));
+                sock.emit("call_accepted", { chatId: Number(chatId) });
+
+                if (callId) reportNativeCallActive(callId);
+
+                setIncomingCall(null);
+                setCallActive(true);
+                setNativeCallNavigation({
+                    chatId: Number(chatId),
+                    partnerName: callerName || incomingCall?.callerName || "Friend",
+                    partnerAvatar: incomingCall?.callerAvatar || null,
+                    callType: resolvedType,
+                });
+                isAcceptingCallRef.current = false;
+                setAcceptingCall(false);
+                return true;
+            } catch (err) {
+                console.error("Error accepting native CallKit call:", err);
+                if (callId) reportNativeEndCall(callId, CallEndReason.Failed);
+                activeNativeCallIdRef.current = null;
+                isAcceptingCallRef.current = false;
+                setAcceptingCall(false);
+                setCallStatus("idle");
+                chatIdRef.current = null;
+                setCallError(err?.message || "Could not start call audio/video.");
+                return false;
+            }
+        },
+        [incomingCall, getMedia, ensureSocketReady, createPeer]
+    );
+
+    const rejectNativeCall = useCallback(async ({ callId, chatId }) => {
+        if (callId) reportNativeEndCall(callId, CallEndReason.DeclinedElsewhere);
+        if (activeNativeCallIdRef.current === callId) activeNativeCallIdRef.current = null;
+        setIncomingCall(null);
+        setCallStatus("idle");
+        if (chatId) {
+            const sock = socketRef.current;
+            if (sock?.connected) {
+                sock.emit("call_rejected", { chatId: Number(chatId) });
+            } else {
+                await api.post(`/calls/${chatId}/reject`).catch(() => {});
+            }
+        }
+    }, []);
+
     // -----------------------
     // Reject Call
     // -----------------------
@@ -652,9 +791,15 @@ export function VideoCallProvider({ children }) {
         setMediaPermissionHelp(null);
         setCallError(null);
         if (!incomingCall) return;
+        if (incomingCall.callId) {
+            reportNativeEndCall(incomingCall.callId, CallEndReason.DeclinedElsewhere);
+        }
+        activeNativeCallIdRef.current = null;
         const sock = socketRef.current;
         if (sock) {
             sock.emit("call_rejected", { chatId: incomingCall.chatId });
+        } else {
+            api.post(`/calls/${incomingCall.chatId}/reject`).catch(() => {});
         }
         setIncomingCall(null);
         setCallStatus("idle");
@@ -665,7 +810,7 @@ export function VideoCallProvider({ children }) {
     // -----------------------
     const endCall = useCallback(() => {
         const currentChatId = chatIdRef.current;
-        cleanupCall();
+        cleanupCall(null);
         const sock = socketRef.current;
         if (currentChatId && sock) {
             sock.emit("end_call", { chatId: currentChatId });
@@ -784,12 +929,14 @@ export function VideoCallProvider({ children }) {
         const isFromSelf = (from) =>
             from !== undefined && from !== null && userRef.current?.id !== undefined && Number(from) === Number(userRef.current.id);
 
-        const onIncomingCall = ({ from, chatId, callType: type = "video" }) => {
+        const onIncomingCall = ({ from, chatId, callType: type = "video", callId = null }) => {
             if (isFromSelf(from)) return;
             const normalizedType = type === "voice" ? "voice" : "video";
+            if (callId) activeNativeCallIdRef.current = callId;
             setIncomingCall({
                 chatId,
                 from,
+                callId,
                 callType: normalizedType,
                 callerName: null,
                 callerAvatar: null,
@@ -799,12 +946,23 @@ export function VideoCallProvider({ children }) {
             notifyIncomingRef.current?.({ chatId, callType: normalizedType });
         };
 
-        const onCallRinging = () => {
+        const onCallRinging = ({ callId = null } = {}) => {
+            if (callId && !activeNativeCallIdRef.current) {
+                activeNativeCallIdRef.current = callId;
+                reportNativeOutgoingCall({
+                    callId,
+                    calleeName: "Friend",
+                    hasVideo: callTypeRef.current === "video",
+                });
+            }
             setCallStatus((prev) => (prev === "calling" ? "ringing" : prev));
         };
 
         const onCallAccepted = ({ from } = {}) => {
             if (isFromSelf(from)) return;
+            if (activeNativeCallIdRef.current) {
+                reportNativeCallActive(activeNativeCallIdRef.current);
+            }
             initiateWebRTCRef.current();
         };
 
@@ -959,6 +1117,85 @@ export function VideoCallProvider({ children }) {
         return () => clearInterval(interval);
     }, [incomingCall]);
 
+    const acceptNativeCallRef = useRef(acceptNativeCall);
+    const rejectNativeCallRef = useRef(rejectNativeCall);
+    const endCallRef = useRef(endCall);
+    useEffect(() => {
+        acceptNativeCallRef.current = acceptNativeCall;
+        rejectNativeCallRef.current = rejectNativeCall;
+        endCallRef.current = endCall;
+    }, [acceptNativeCall, rejectNativeCall, endCall]);
+
+    // Initialize Capacitor CallKit + FCM on native Android/iOS once authenticated
+    useEffect(() => {
+        if (!isNativePlatform()) return;
+        if (!isAuthenticated) {
+            teardownNativeCallKit();
+            return;
+        }
+
+        let cancelled = false;
+        initNativeCallKit({
+            onToken: async (token) => {
+                if (cancelled || !token) return;
+                try {
+                    await api.post("/notifications/fcm-token", {
+                        token,
+                        platform: getNativePlatformName(),
+                    });
+                    if (!cancelled) setFcmRegistered(true);
+                } catch (err) {
+                    console.warn("Failed to register FCM token:", err?.message);
+                }
+            },
+            onIncomingCall: (data) => {
+                if (cancelled || !data?.chatId) return;
+                activeNativeCallIdRef.current = data.callId || null;
+                setIncomingCall((prev) =>
+                    prev && Number(prev.chatId) === Number(data.chatId)
+                        ? { ...prev, callId: data.callId || prev.callId }
+                        : {
+                              chatId: Number(data.chatId),
+                              callId: data.callId,
+                              callType: data.hasVideo ? "video" : "voice",
+                              callerName: data.callerName || "Friend",
+                              callerAvatar: null,
+                          }
+                );
+            },
+            onAnswered: (data) => {
+                if (cancelled) return;
+                acceptNativeCallRef.current?.(data);
+            },
+            onRejected: (data) => {
+                if (cancelled) return;
+                rejectNativeCallRef.current?.(data);
+            },
+            onEnded: () => {
+                if (cancelled) return;
+                endCallRef.current?.();
+            },
+        }).then(async () => {
+            if (!cancelled && isNativeAndroid()) {
+                const allowed = await checkAndroidFullScreenIntent();
+                if (!cancelled) setFullScreenIntentAllowed(allowed);
+            }
+        });
+
+        return () => {
+            cancelled = true;
+            teardownNativeCallKit();
+        };
+    }, [isAuthenticated]);
+
+    const clearNativeCallNavigation = useCallback(() => setNativeCallNavigation(null), []);
+    const refreshFullScreenIntent = useCallback(async () => {
+        const allowed = await checkAndroidFullScreenIntent();
+        setFullScreenIntentAllowed(allowed);
+        return allowed;
+    }, []);
+    const openFullScreenSettings = useCallback(() => openAndroidFullScreenIntentSettings(), []);
+
     return (
         <VideoCallContext.Provider
             value={{
@@ -980,6 +1217,12 @@ export function VideoCallProvider({ children }) {
                 setMediaPermissionHelp,
                 acceptingCall,
                 activeCallChatId,
+                nativeCallNavigation,
+                clearNativeCallNavigation,
+                fcmRegistered,
+                fullScreenIntentAllowed,
+                refreshFullScreenIntent,
+                openFullScreenSettings,
                 isVideoEnabled,
                 isAudioEnabled,
                 facingMode,
