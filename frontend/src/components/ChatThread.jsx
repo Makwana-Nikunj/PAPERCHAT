@@ -49,6 +49,13 @@ function formatLastSeen(dateStr) {
 }
 
 function MessageStatusTicks({ status, isDelivered, isRead }) {
+    if (status === "pending") {
+        return (
+            <span className="material-symbols-outlined text-[15px] text-light-on-surface-variant" title="Waiting for network" aria-label="Waiting for network">
+                schedule
+            </span>
+        );
+    }
     if (isRead || status === "read") {
         return (
             <span className="material-symbols-outlined text-[15px] text-read-blue" title="Read" aria-label="Read">
@@ -79,6 +86,8 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         loadingMessages,
         typingUsers,
         connectionStatus,
+        syncError,
+        retrySync,
         isUserOnline,
         getPartnerLastSeen,
         sendMessage,
@@ -673,6 +682,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     };
 
     const openMessageMenu = (e, msg) => {
+        if (msg?.pending) return;
         e.preventDefault();
         e.stopPropagation();
         const menuWidth = 256;
@@ -796,6 +806,20 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                             ? "Connection lost — reconnecting automatically..."
                             : "Offline — waiting for network connection..."}
                     </span>
+                </div>
+            )}
+
+            {/* Background Sync Error Notice */}
+            {connectionStatus === "connected" && syncError && (
+                <div className="px-gutter-md py-1.5 bg-light-surface-container-high text-light-on-surface-variant font-label text-label-sm flex items-center justify-center gap-gutter-sm border-b border-light-outline-variant/50 shrink-0">
+                    <span>{syncError}</span>
+                    <button
+                        type="button"
+                        onClick={retrySync}
+                        className="px-2.5 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container transition-colors cursor-pointer"
+                    >
+                        Retry
+                    </button>
                 </div>
             )}
 
@@ -1270,7 +1294,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                             </div>
 
                                             {/* Hover / Click Menu Button */}
-                                            {!selectionMode && (
+                                            {!selectionMode && !msg.pending && (
                                                 <button
                                                     type="button"
                                                     aria-label="Message actions"

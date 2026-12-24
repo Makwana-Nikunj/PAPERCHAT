@@ -5,6 +5,7 @@ import { useChat } from "../context/ChatContext";
 import { useVideoCall } from "../context/useVideoCall";
 import { useEnsureHomeBackEntry } from "../hooks/useMobileBack";
 import ChatThread from "../components/ChatThread";
+import ApkDownloadButton from "../components/ApkDownloadButton";
 
 export default function HomePage() {
     const navigate = useNavigate();
@@ -100,7 +101,7 @@ export default function HomePage() {
 
     const handleLogout = async () => {
         await logout();
-        navigate("/");
+        navigate("/", { replace: true });
     };
 
     const filteredChats = chats.filter((chat) => {
@@ -587,6 +588,8 @@ export default function HomePage() {
                         )}
                     </nav>
 
+                    <ApkDownloadButton variant="banner" />
+
                     {/* Mobile Floating New Chat FAB */}
                     <button
                         type="button"
@@ -631,6 +634,8 @@ export default function HomePage() {
                                 <span className="material-symbols-outlined text-[18px]" aria-hidden="true">add_comment</span>
                                 <span className="font-label text-label-lg">Start a new chat</span>
                             </button>
+
+                            <ApkDownloadButton variant="outline" />
                         </div>
 
                         <div className="flex items-center gap-gutter-xs text-light-on-surface-variant">

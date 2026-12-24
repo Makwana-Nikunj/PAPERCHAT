@@ -6,6 +6,8 @@ import { sql } from "../db/index.js";
 import { uploadOnCloudinary, deleteFromCloudinary, deleteAttachmentsFromCloudinary, mapMediaTypeToResourceType } from "../utils/cloudinary.js";
 import { getIO, isSocketConnectedForUser } from "../sockets/chat.sockets.js";
 import { sendPushToUser } from "../utils/push.js";
+import { sendChatNotificationFcm } from "../utils/fcm.js";
+import cache from "../utils/cache.js";
 
 const unlinkSafe = (filePath) => {
     try {
@@ -125,22 +127,198 @@ const getMessagesByChatId = asyncHandler(async (req, res) => {
     const userId = req.user?.id;
     const limit = Math.min(parseInt(req.query.limit) || 50, 100);
     const before = parseInt(req.query.before) || null;
+    const afterId = parseInt(req.query.afterId) || 0;
+    const updatedSinceRaw = req.query.updatedSince ? String(req.query.updatedSince).trim() : null;
+    const updatedSince = updatedSinceRaw && !Number.isNaN(Date.parse(updatedSinceRaw)) ? new Date(updatedSinceRaw) : null;
 
     if (!chatId) {
         throw new ApiError(400, "Chat ID is required");
     }
 
-    const chat = await sql`
-        SELECT id, user1_id, user2_id FROM chats WHERE id = ${chatId}
-    `;
-
-    if (chat.length === 0) {
-        throw new ApiError(404, "Chat not found");
+    const chat = await getChatByIdForUser(userId, chatId);
+    if (!chat) {
+        throw new ApiError(403, "Chat not found or you are not authorized to access it");
     }
 
-    const isParticipant = chat[0].user1_id === userId || chat[0].user2_id === userId;
-    if (!isParticipant) {
-        throw new ApiError(403, "You are not authorized to access this chat");
+    if (afterId > 0) {
+        const deltaMessages = updatedSince
+            ? await sql`
+                SELECT
+                    m.id,
+                    m.content,
+                    m.sender_id,
+                    m.chat_id,
+                    COALESCE(m.message_type, 'text') AS message_type,
+                    COALESCE(
+                        m.status,
+                        CASE WHEN m.is_read THEN 'read' WHEN COALESCE(m.is_delivered, FALSE) THEN 'delivered' ELSE 'sent' END
+                    ) AS status,
+                    COALESCE(m.is_delivered, FALSE) AS is_delivered,
+                    COALESCE(m.is_read, FALSE) AS is_read,
+                    COALESCE(m.is_edited, FALSE) AS is_edited,
+                    COALESCE(m.deleted_for_everyone, FALSE) AS deleted_for_everyone,
+                    m.reply_to_id,
+                    COALESCE(m.is_forwarded, FALSE) AS is_forwarded,
+                    COALESCE(m.is_pinned, FALSE) AS is_pinned,
+                    m.pinned_by,
+                    m.pinned_at,
+                    m.created_at,
+                    m.updated_at,
+                    u.username AS sender_username,
+                    COALESCE(NULLIF(u.display_name, ''), u.username) AS sender_name,
+                    CASE
+                        WHEN m.reply_to_id IS NOT NULL AND rm.id IS NOT NULL THEN json_build_object(
+                            'id', rm.id,
+                            'content', CASE
+                                WHEN COALESCE(rm.deleted_for_everyone, FALSE) THEN 'This message was deleted'
+                                WHEN NULLIF(rm.content, '') IS NOT NULL THEN rm.content
+                                ELSE COALESCE(NULLIF(rm.message_type, 'text'), 'Media attachment')
+                            END,
+                            'sender_id', rm.sender_id,
+                            'sender_name', COALESCE(NULLIF(ru.display_name, ''), ru.username),
+                            'deleted_for_everyone', COALESCE(rm.deleted_for_everyone, FALSE)
+                        )
+                        ELSE NULL
+                    END AS reply_to,
+                    COALESCE(
+                        (
+                            SELECT json_agg(
+                                json_build_object(
+                                    'emoji', mr.emoji,
+                                    'user_id', mr.user_id,
+                                    'username', rmu.username
+                                ) ORDER BY mr.created_at ASC
+                            )
+                            FROM message_reactions mr
+                            JOIN users rmu ON mr.user_id = rmu.id
+                            WHERE mr.message_id = m.id
+                        ),
+                        '[]'::json
+                    ) AS reactions,
+                    COALESCE(
+                        (
+                            SELECT json_agg(
+                                json_build_object(
+                                    'id', ma.id,
+                                    'url', ma.url,
+                                    'media_type', ma.media_type,
+                                    'mime_type', ma.mime_type,
+                                    'file_name', ma.file_name,
+                                    'file_size', ma.file_size,
+                                    'duration_seconds', ma.duration_seconds
+                                ) ORDER BY ma.id ASC
+                            )
+                            FROM message_attachments ma
+                            WHERE ma.message_id = m.id
+                        ),
+                        '[]'::json
+                    ) AS attachments
+                FROM messages m
+                JOIN users u ON m.sender_id = u.id
+                LEFT JOIN messages rm ON m.reply_to_id = rm.id
+                LEFT JOIN users ru ON rm.sender_id = ru.id
+                WHERE m.chat_id = ${chatId}
+                  AND (m.id > ${afterId} OR m.updated_at > ${updatedSince})
+                  AND NOT (${userId} = ANY(COALESCE(m.deleted_for, '{}')))
+                ORDER BY m.created_at ASC
+                LIMIT 200
+            `
+            : await sql`
+                SELECT
+                    m.id,
+                    m.content,
+                    m.sender_id,
+                    m.chat_id,
+                    COALESCE(m.message_type, 'text') AS message_type,
+                    COALESCE(
+                        m.status,
+                        CASE WHEN m.is_read THEN 'read' WHEN COALESCE(m.is_delivered, FALSE) THEN 'delivered' ELSE 'sent' END
+                    ) AS status,
+                    COALESCE(m.is_delivered, FALSE) AS is_delivered,
+                    COALESCE(m.is_read, FALSE) AS is_read,
+                    COALESCE(m.is_edited, FALSE) AS is_edited,
+                    COALESCE(m.deleted_for_everyone, FALSE) AS deleted_for_everyone,
+                    m.reply_to_id,
+                    COALESCE(m.is_forwarded, FALSE) AS is_forwarded,
+                    COALESCE(m.is_pinned, FALSE) AS is_pinned,
+                    m.pinned_by,
+                    m.pinned_at,
+                    m.created_at,
+                    m.updated_at,
+                    u.username AS sender_username,
+                    COALESCE(NULLIF(u.display_name, ''), u.username) AS sender_name,
+                    CASE
+                        WHEN m.reply_to_id IS NOT NULL AND rm.id IS NOT NULL THEN json_build_object(
+                            'id', rm.id,
+                            'content', CASE
+                                WHEN COALESCE(rm.deleted_for_everyone, FALSE) THEN 'This message was deleted'
+                                WHEN NULLIF(rm.content, '') IS NOT NULL THEN rm.content
+                                ELSE COALESCE(NULLIF(rm.message_type, 'text'), 'Media attachment')
+                            END,
+                            'sender_id', rm.sender_id,
+                            'sender_name', COALESCE(NULLIF(ru.display_name, ''), ru.username),
+                            'deleted_for_everyone', COALESCE(rm.deleted_for_everyone, FALSE)
+                        )
+                        ELSE NULL
+                    END AS reply_to,
+                    COALESCE(
+                        (
+                            SELECT json_agg(
+                                json_build_object(
+                                    'emoji', mr.emoji,
+                                    'user_id', mr.user_id,
+                                    'username', rmu.username
+                                ) ORDER BY mr.created_at ASC
+                            )
+                            FROM message_reactions mr
+                            JOIN users rmu ON mr.user_id = rmu.id
+                            WHERE mr.message_id = m.id
+                        ),
+                        '[]'::json
+                    ) AS reactions,
+                    COALESCE(
+                        (
+                            SELECT json_agg(
+                                json_build_object(
+                                    'id', ma.id,
+                                    'url', ma.url,
+                                    'media_type', ma.media_type,
+                                    'mime_type', ma.mime_type,
+                                    'file_name', ma.file_name,
+                                    'file_size', ma.file_size,
+                                    'duration_seconds', ma.duration_seconds
+                                ) ORDER BY ma.id ASC
+                            )
+                            FROM message_attachments ma
+                            WHERE ma.message_id = m.id
+                        ),
+                        '[]'::json
+                    ) AS attachments
+                FROM messages m
+                JOIN users u ON m.sender_id = u.id
+                LEFT JOIN messages rm ON m.reply_to_id = rm.id
+                LEFT JOIN users ru ON rm.sender_id = ru.id
+                WHERE m.chat_id = ${chatId}
+                  AND m.id > ${afterId}
+                  AND NOT (${userId} = ANY(COALESCE(m.deleted_for, '{}')))
+                ORDER BY m.created_at ASC
+                LIMIT 200
+            `;
+
+        const removedRows = await sql`
+            SELECT id FROM messages
+            WHERE chat_id = ${chatId}
+              AND id <= ${afterId}
+              AND ${userId} = ANY(COALESCE(deleted_for, '{}'))
+        `;
+
+        return res.status(200).json(new ApiResponse(200, {
+            messages: deltaMessages,
+            removedIds: removedRows.map((r) => r.id),
+            delta: true,
+            serverTime: new Date().toISOString(),
+            pagination: { hasMore: false, nextCursor: null },
+        }, "Delta messages retrieved successfully"));
     }
 
     let messages;
@@ -318,6 +496,7 @@ const getMessagesByChatId = asyncHandler(async (req, res) => {
 
     return res.status(200).json(new ApiResponse(200, {
         messages,
+        serverTime: new Date().toISOString(),
         pagination: { hasMore, nextCursor }
     }, "Messages retrieved successfully"));
 });
@@ -441,13 +620,21 @@ const sendMediaMessage = asyncHandler(async (req, res) => {
         }
 
         if (enriched) {
+            const mediaPreview = enriched.content || formatAttachmentLabel(enriched.attachments);
             sendPushToUser(partnerId, {
                 type: "new_messages",
                 chatId,
                 title: enriched.sender_name || "New message",
-                previewBody: enriched.content || formatAttachmentLabel(enriched.attachments),
+                previewBody: mediaPreview,
                 body: "New message",
                 url: `/chat/${chatId}`,
+            });
+            sendChatNotificationFcm(partnerId, {
+                type: "new_messages",
+                chatId,
+                title: enriched.sender_name || "New message",
+                previewBody: mediaPreview,
+                body: "New message",
             });
         }
 
@@ -470,12 +657,20 @@ const getUserChats = async (userId) => {
 };
 
 const getChatByIdForUser = async (userId, chatId) => {
-    const rows = await sql`
-        SELECT id, user1_id, user2_id FROM chats
-        WHERE id = ${chatId}
-          AND (user1_id = ${userId} OR user2_id = ${userId});
-    `;
-    return rows[0] || null;
+    const cacheKey = `chat_meta:${chatId}`;
+    let chat = cache.get(cacheKey);
+    if (!chat) {
+        const rows = await sql`
+            SELECT id, user1_id, user2_id FROM chats WHERE id = ${chatId};
+        `;
+        if (rows.length === 0) return null;
+        chat = rows[0];
+        cache.set(cacheKey, chat, 10 * 60 * 1000);
+    }
+    if (Number(chat.user1_id) !== Number(userId) && Number(chat.user2_id) !== Number(userId)) {
+        return null;
+    }
+    return chat;
 };
 
 const createMessage = async (userId, chatId, content, { replyToId = null, isForwarded = false, isDelivered = false } = {}) => {
@@ -836,6 +1031,8 @@ const toggleReaction = async (userId, messageId, emoji) => {
             DO UPDATE SET emoji = EXCLUDED.emoji, created_at = CURRENT_TIMESTAMP
         `;
     }
+
+    await sql`UPDATE messages SET updated_at = NOW() WHERE id = ${messageId}`;
 
     const reactions = await sql`
         SELECT mr.emoji, mr.user_id, u.username

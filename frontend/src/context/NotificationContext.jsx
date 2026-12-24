@@ -1,7 +1,14 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import { Capacitor } from "@capacitor/core";
 import { api } from "../services/api";
 import { useAuth } from "./AuthContext";
 import { playNotificationSound } from "../utils/notificationSound";
+import {
+    initNativePushNotifications,
+    teardownNativePushNotifications,
+    syncAndroidMessageChannels,
+    openAndroidNotificationSettings,
+} from "../services/nativePushNotifications";
 
 const NotificationContext = createContext(null);
 
@@ -41,6 +48,8 @@ export function NotificationProvider({ children }) {
         typeof Notification !== "undefined" ? Notification.permission : "unsupported"
     );
     const [pushSubscribed, setPushSubscribed] = useState(false);
+    const [nativePushPermission, setNativePushPermission] = useState("prompt");
+    const [nativeNotificationTarget, setNativeNotificationTarget] = useState(null);
     const [toasts, setToasts] = useState([]);
     const prefsRef = useRef(preferences);
     const pushSubscribedRef = useRef(pushSubscribed);
@@ -60,6 +69,7 @@ export function NotificationProvider({ children }) {
 
     const pushSupported =
         typeof window !== "undefined" &&
+        !Capacitor.isNativePlatform() &&
         "Notification" in window &&
         "serviceWorker" in navigator &&
         "PushManager" in window;
@@ -119,12 +129,61 @@ export function NotificationProvider({ children }) {
         }
     }, [pushSupported, isAuthenticated]);
 
-    // Auto-sync push subscription if permission already granted and push_enabled
+    // Auto-sync Web Push subscription on browsers when permission already granted
     useEffect(() => {
         if (isAuthenticated && pushSupported && Notification.permission === "granted" && preferences.push_enabled) {
             syncServiceWorkerSubscription();
         }
     }, [isAuthenticated, pushSupported, preferences.push_enabled, syncServiceWorkerSubscription]);
+
+    // Initialize native Capacitor PushNotifications (Android notification bar & lock screen)
+    useEffect(() => {
+        if (!Capacitor.isNativePlatform()) return;
+        if (!isAuthenticated) {
+            teardownNativePushNotifications();
+            return;
+        }
+
+        let cancelled = false;
+        initNativePushNotifications({
+            showPreview: prefsRef.current.message_preview !== false,
+            onToken: async (token) => {
+                if (cancelled || !token) return;
+                try {
+                    await api.post("/notifications/fcm-token", {
+                        token,
+                        platform: Capacitor.getPlatform(),
+                    });
+                } catch {
+                    // ignore token sync errors
+                }
+            },
+            onNotificationTap: (target) => {
+                if (!cancelled && target) {
+                    setNativeNotificationTarget(target);
+                }
+            },
+        }).then((res) => {
+            if (!cancelled && res?.permission) {
+                setNativePushPermission(res.permission);
+            }
+        });
+
+        return () => {
+            cancelled = true;
+            teardownNativePushNotifications();
+        };
+    }, [isAuthenticated]);
+
+    // Sync Android NotificationChannel lock-screen visibility when message_preview preference changes
+    useEffect(() => {
+        if (Capacitor.isNativePlatform()) {
+            syncAndroidMessageChannels({ showPreview: preferences.message_preview !== false });
+        }
+    }, [preferences.message_preview]);
+
+    const clearNativeNotificationTarget = useCallback(() => setNativeNotificationTarget(null), []);
+    const openNativeNotificationSettings = useCallback((channelId) => openAndroidNotificationSettings(channelId), []);
 
     const updatePreferences = useCallback(async (patch) => {
         const prev = prefsRef.current;
@@ -275,6 +334,10 @@ export function NotificationProvider({ children }) {
                 pushSupported,
                 pushPermission,
                 pushSubscribed,
+                nativePushPermission,
+                nativeNotificationTarget,
+                clearNativeNotificationTarget,
+                openNativeNotificationSettings,
                 toasts,
                 dismissToast,
                 updatePreferences,

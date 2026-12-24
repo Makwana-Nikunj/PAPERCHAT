@@ -6,13 +6,15 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "android:sync": "npm run build && npx cap sync android",
+    "android:sync": "node scripts/android-sync.mjs",
+    "apk:build": "node scripts/build-apk.mjs",
     "lint": "eslint .",
     "preview": "vite preview"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/core": "^7.6.11",
+    "@capacitor/push-notifications": "^7.0.7",
     "@tailwindcss/vite": "^4.1.18",
     "ionic-callkit": "^1.0.1",
     "react": "^19.2.0",

@@ -6,9 +6,23 @@ const connectDB = async () => {
   try {
     sql = postgres(process.env.DATABASE_URL, {
       ssl: 'require',
-      max: 10,
-      prepare: false // Required for Supabase PgBouncer (pooler) on port 6543
+      max: 5,
+      idle_timeout: 20, // Release idle connections in 20s so Neon scales to zero cleanly
+      max_lifetime: 60 * 5,
+      prepare: false // Required for Supabase/Neon pooler
     });
+
+    // Skip heavy schema migrations if all latest tables & partial indexes already exist
+    const [schemaCheck] = await sql`
+      SELECT
+        to_regclass('public.fcm_tokens') AS has_fcm,
+        to_regclass('public.idx_messages_pending_delivered') AS has_perf_idx
+    `;
+    if (schemaCheck?.has_fcm && schemaCheck?.has_perf_idx) {
+      console.log("✅ Database connected (schema up-to-date)");
+      return;
+    }
+
     // ===============================
     // USERS TABLE
     // ===============================
@@ -331,6 +345,26 @@ const connectDB = async () => {
 
     await sql`
       CREATE INDEX IF NOT EXISTS idx_chats_user2_id ON chats(user2_id);
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at DESC);
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_messages_unread
+      ON messages(chat_id, sender_id)
+      WHERE COALESCE(is_read, FALSE) = FALSE;
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_messages_pending_delivered
+      ON messages(chat_id, sender_id)
+      WHERE COALESCE(is_delivered, FALSE) = FALSE;
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_muted_chats_user_chat ON muted_chats(user_id, chat_id);
     `;
 
     // ===============================

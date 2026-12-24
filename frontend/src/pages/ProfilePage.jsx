@@ -9,6 +9,7 @@ import { api } from "../services/api";
 import { isNativeAndroid } from "../services/nativeCallKit";
 import { useEnsureHomeBackEntry, useHistoryBackOverlay, navigateBackOrHome } from "../hooks/useMobileBack";
 import MediaManagerModal from "../components/MediaManagerModal";
+import ApkDownloadButton from "../components/ApkDownloadButton";
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -23,6 +24,8 @@ export default function ProfilePage() {
         pushSupported,
         pushPermission,
         pushSubscribed,
+        nativePushPermission,
+        openNativeNotificationSettings,
         updatePreferences,
         enablePushNotifications,
         disablePushNotifications,
@@ -332,21 +335,25 @@ export default function ProfilePage() {
                             </span>
                         </div>
 
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setEditMode(editMode ? null : "info");
-                                setError("");
-                                setSuccess("");
-                            }}
-                            className={`inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm min-h-10 rounded-full transition-colors cursor-pointer ${
-                                editMode
-                                    ? "bg-light-surface-container-low text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-high"
-                                    : "bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container"
-                            }`}
-                        >
-                            <span className="font-label text-label-lg">{editMode ? "Cancel Edit" : "Edit Profile"}</span>
-                        </button>
+                        <div className="flex flex-wrap items-center justify-center gap-gutter-sm">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditMode(editMode ? null : "info");
+                                    setError("");
+                                    setSuccess("");
+                                }}
+                                className={`inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm min-h-10 rounded-full transition-colors cursor-pointer ${
+                                    editMode
+                                        ? "bg-light-surface-container-low text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-high"
+                                        : "bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container"
+                                }`}
+                            >
+                                <span className="font-label text-label-lg">{editMode ? "Cancel Edit" : "Edit Profile"}</span>
+                            </button>
+
+                            <ApkDownloadButton variant="pill" />
+                        </div>
                     </section>
 
                     {/* Tabbed Settings Editor */}
@@ -564,44 +571,102 @@ export default function ProfilePage() {
                                 {editMode === "notifications" && (
                                     <div className="flex flex-col gap-gutter-md">
                                         {onNativeAndroid ? (
-                                            <div className="p-3 rounded-lg bg-light-surface-container-low border border-light-outline-variant/60 flex flex-col gap-2">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <span className="font-title text-title-md text-light-on-surface">
-                                                        Android Native Call Ringing (FCM)
-                                                    </span>
-                                                    <span
-                                                        className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${
-                                                            fcmRegistered
-                                                                ? "bg-accent-soft text-light-primary"
-                                                                : "bg-light-surface-container text-light-on-surface-variant"
+                                            <div className="flex flex-col gap-3">
+                                                {/* Master toggle for background message & lock-screen notifications */}
+                                                <div className="flex items-center justify-between gap-gutter-md py-gutter-xs">
+                                                    <div className="flex flex-col">
+                                                        <span className="font-title text-title-md text-light-on-surface">
+                                                            Notification Bar &amp; Lock Screen
+                                                        </span>
+                                                        <span className="font-body text-body-md text-light-on-surface-variant">
+                                                            Show message notifications even when app is closed (OS permission: {nativePushPermission})
+                                                        </span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        role="switch"
+                                                        aria-checked={preferences.push_enabled !== false}
+                                                        disabled={loading}
+                                                        onClick={async () => {
+                                                            setError("");
+                                                            setSuccess("");
+                                                            const next = preferences.push_enabled === false;
+                                                            try {
+                                                                await updatePreferences({ push_enabled: next });
+                                                                setSuccess(
+                                                                    next
+                                                                        ? "Mobile notifications enabled!"
+                                                                        : "Mobile message notifications paused"
+                                                                );
+                                                            } catch (err) {
+                                                                setError(err.message);
+                                                            }
+                                                        }}
+                                                        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                                                            preferences.push_enabled !== false
+                                                                ? "bg-light-primary"
+                                                                : "bg-light-outline-variant"
                                                         }`}
                                                     >
-                                                        {fcmRegistered ? "Registered" : "Connecting..."}
-                                                    </span>
+                                                        <span
+                                                            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                                                preferences.push_enabled !== false
+                                                                    ? "translate-x-6"
+                                                                    : "translate-x-1"
+                                                            }`}
+                                                        />
+                                                    </button>
                                                 </div>
-                                                <p className="font-body text-body-md text-light-on-surface-variant">
-                                                    {fullScreenIntentAllowed
-                                                        ? "Lock-screen full-screen incoming call alert is enabled."
-                                                        : "Android 14+ full-screen call permission is off. Locked screens will only show a banner until enabled."}
-                                                </p>
-                                                {!fullScreenIntentAllowed && (
+
+                                                {/* Native Android system channel customization */}
+                                                <div className="p-3 rounded-lg bg-light-surface-container-low border border-light-outline-variant/60 flex flex-col gap-2">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span className="font-title text-title-md text-light-on-surface">
+                                                            Android Lock Screen &amp; Call Controls
+                                                        </span>
+                                                        <span
+                                                            className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${
+                                                                fcmRegistered
+                                                                    ? "bg-accent-soft text-light-primary"
+                                                                    : "bg-light-surface-container text-light-on-surface-variant"
+                                                            }`}
+                                                        >
+                                                            {fcmRegistered ? "Connected" : "Connecting..."}
+                                                        </span>
+                                                    </div>
+                                                    <p className="font-body text-body-md text-light-on-surface-variant">
+                                                        {fullScreenIntentAllowed
+                                                            ? "Customize banner pop-up, lock-screen content, vibration, or ringtone directly in Android Settings."
+                                                            : "Android 14+ full-screen call permission is off. Enable it for locked-screen ringing."}
+                                                    </p>
                                                     <div className="flex flex-wrap gap-2 pt-1">
                                                         <button
                                                             type="button"
-                                                            onClick={() => openFullScreenSettings()}
+                                                            onClick={() => openNativeNotificationSettings("chattly_messages")}
                                                             className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
                                                         >
-                                                            Allow Full-Screen Calls
+                                                            Customize Bar &amp; Lock Screen
                                                         </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => refreshFullScreenIntent()}
-                                                            className="px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-sm cursor-pointer"
-                                                        >
-                                                            Re-check
-                                                        </button>
+                                                        {!fullScreenIntentAllowed && (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openFullScreenSettings()}
+                                                                    className="px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-sm cursor-pointer"
+                                                                >
+                                                                    Allow Full-Screen Calls
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => refreshFullScreenIntent()}
+                                                                    className="px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-sm cursor-pointer"
+                                                                >
+                                                                    Re-check
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </div>
-                                                )}
+                                                </div>
                                             </div>
                                         ) : (
                                             /* Web Push when app is closed (FR-120) */
@@ -702,7 +767,7 @@ export default function ProfilePage() {
                                                 { key: "incoming_calls", title: "Incoming Calls", desc: "Ring & notify for voice/video calls" },
                                                 { key: "missed_calls", title: "Missed Calls", desc: "Notify when a call goes unanswered" },
                                                 { key: "group_messages", title: "Group Messages", desc: "Notify on group chat activity" },
-                                                { key: "message_preview", title: "Message Preview", desc: "Show message text inside notifications" },
+                                                { key: "message_preview", title: "Message Preview", desc: "Show message text on notification bar & lock screen" },
                                             ].map((item) => {
                                                 const checked = preferences[item.key] !== false;
                                                 return (

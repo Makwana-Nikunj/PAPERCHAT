@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useAuth } from "./context/AuthContext";
+import { useNotifications } from "./context/NotificationContext";
 import { useVideoCall } from "./context/useVideoCall";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
@@ -47,6 +48,15 @@ function PublicRoute({ children }) {
 function App() {
   const navigate = useNavigate();
   const { nativeCallNavigation, clearNativeCallNavigation } = useVideoCall();
+  const { nativeNotificationTarget, clearNativeNotificationTarget } = useNotifications();
+
+  useEffect(() => {
+    if (nativeNotificationTarget?.url) {
+      const target = nativeNotificationTarget;
+      clearNativeNotificationTarget();
+      navigate(target.url);
+    }
+  }, [nativeNotificationTarget, clearNativeNotificationTarget, navigate]);
 
   useEffect(() => {
     if (nativeCallNavigation?.chatId) {

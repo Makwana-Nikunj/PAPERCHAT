@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import ApkDownloadButton from "../components/ApkDownloadButton";
 
 export default function LoginPage() {
     const [isRegister, setIsRegister] = useState(false);
@@ -39,7 +40,7 @@ export default function LoginPage() {
             } else {
                 await login(email, password);
             }
-            navigate("/home");
+            navigate("/home", { replace: true });
         } catch (err) {
             setError(err.message || "Something went wrong");
         } finally {
@@ -192,9 +193,12 @@ export default function LoginPage() {
                     </div>
                 </div>
 
-                <div className="mt-gutter-lg flex items-center gap-gutter-xs text-light-on-surface-variant">
-                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
-                    <span className="font-label text-label-sm">End-to-end encrypted</span>
+                <div className="mt-gutter-md flex flex-col items-center gap-gutter-sm">
+                    <ApkDownloadButton variant="pill" />
+                    <div className="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
+                        <span className="font-label text-label-sm">End-to-end encrypted</span>
+                    </div>
                 </div>
             </main>
         </div>

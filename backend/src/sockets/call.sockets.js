@@ -1,7 +1,7 @@
 import { getChatByIdForUser } from "../controllers/message.controllers.js";
 import { createCallLogEntry } from "../controllers/call.controllers.js";
 import { sendPushToUser } from "../utils/push.js";
-import { sendIncomingCallFcm, sendCallEndedFcm } from "../utils/fcm.js";
+import { sendIncomingCallFcm, sendCallEndedFcm, sendChatNotificationFcm } from "../utils/fcm.js";
 import { sql } from "../db/index.js";
 
 // Active call sessions keyed by String(chatId)
@@ -102,6 +102,13 @@ const initCallSocket = (io, socket) => {
                     title: "Missed Call",
                     body: `You missed a ${current.callType} call`,
                     url: "/home",
+                });
+                sendChatNotificationFcm(current.calleeId, {
+                    type: "missed_calls",
+                    chatId: Number(chatId),
+                    title: "Missed Call",
+                    previewBody: `You missed a ${current.callType} call`,
+                    body: "Missed call",
                 });
                 await finalizeCallSession(io, chatKey, "missed");
             }

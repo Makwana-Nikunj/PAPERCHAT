@@ -15,6 +15,8 @@ import {
 import { sql } from "../db/index.js";
 import { initCallSocket } from "./call.sockets.js";
 import { sendPushToUser } from "../utils/push.js";
+import { sendChatNotificationFcm } from "../utils/fcm.js";
+import cache from "../utils/cache.js";
 
 let ioInstance = null;
 // Map<string, Set<string>> of userId -> active socket IDs
@@ -37,6 +39,7 @@ const syncUserPrivacy = (userId, { showOnline, showLastSeen, lastSeen }) => {
         showLastSeen: typeof showLastSeen === "boolean" ? showLastSeen : prev.showLastSeen,
     };
     userPrivacy.set(userKey, next);
+    cache.set(`user_privacy:${userKey}`, next, 5 * 60 * 1000);
 
     if (!ioInstance) return;
 
@@ -79,18 +82,26 @@ const initChatSocket = (io) => {
             const userId = socket.userId;
             const userKey = String(userId);
 
-            // Load user's privacy preferences
+            // Load user's privacy preferences (cached to cut Neon reads on mobile reconnects)
             try {
-                const rows = await sql`
-                    SELECT COALESCE(show_online_status, TRUE) AS show_online_status,
-                           COALESCE(show_last_seen, TRUE) AS show_last_seen
-                    FROM users WHERE id = ${userId}
-                `;
-                if (rows.length > 0) {
-                    userPrivacy.set(userKey, {
-                        showOnline: rows[0].show_online_status !== false,
-                        showLastSeen: rows[0].show_last_seen !== false,
-                    });
+                const privacyCacheKey = `user_privacy:${userKey}`;
+                let cachedPrivacy = cache.get(privacyCacheKey);
+                if (!cachedPrivacy) {
+                    const rows = await sql`
+                        SELECT COALESCE(show_online_status, TRUE) AS show_online_status,
+                               COALESCE(show_last_seen, TRUE) AS show_last_seen
+                        FROM users WHERE id = ${userId}
+                    `;
+                    if (rows.length > 0) {
+                        cachedPrivacy = {
+                            showOnline: rows[0].show_online_status !== false,
+                            showLastSeen: rows[0].show_last_seen !== false,
+                        };
+                        cache.set(privacyCacheKey, cachedPrivacy, 5 * 60 * 1000);
+                    }
+                }
+                if (cachedPrivacy) {
+                    userPrivacy.set(userKey, cachedPrivacy);
                 }
             } catch (err) {
                 console.error("Failed to load user privacy settings:", err);
@@ -160,8 +171,7 @@ const initChatSocket = (io) => {
 
                     io.to(String(chatId)).emit("receive_message", message);
 
-                    // Always dispatch Web Push so backgrounded/suspended mobile tabs still wake up;
-                    // Service Worker (sw.js) skips showing an OS notification if a visible client is open.
+                    // Always dispatch Web Push & Android FCM so backgrounded/killed devices receive notifications;
                     sendPushToUser(partnerId, {
                         type: "new_messages",
                         chatId,
@@ -169,6 +179,13 @@ const initChatSocket = (io) => {
                         previewBody: message.content,
                         body: "New message",
                         url: `/chat/${chatId}`,
+                    });
+                    sendChatNotificationFcm(partnerId, {
+                        type: "new_messages",
+                        chatId,
+                        title: message.sender_name || "New message",
+                        previewBody: message.content,
+                        body: "New message",
                     });
                 } catch (err) {
                     console.error("Error sending message:", err);
@@ -324,10 +341,14 @@ const initChatSocket = (io) => {
                     if (sockets.size === 0) {
                         onlineUsers.delete(userKey);
                         const nowIso = new Date().toISOString();
-                        try {
-                            await sql`UPDATE users SET last_seen = NOW() WHERE id = ${userId}`;
-                        } catch (err) {
-                            console.error("Error updating last_seen:", err);
+                        const throttleKey = `last_seen_write:${userKey}`;
+                        if (!cache.get(throttleKey)) {
+                            cache.set(throttleKey, true, 15 * 1000);
+                            try {
+                                await sql`UPDATE users SET last_seen = NOW() WHERE id = ${userId}`;
+                            } catch (err) {
+                                console.error("Error updating last_seen:", err);
+                            }
                         }
                         const currentPrivacy = userPrivacy.get(userKey) || { showOnline: true, showLastSeen: true };
                         io.emit("user_offline", {

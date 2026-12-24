@@ -1,5 +1,6 @@
 import * as webpush from "web-push";
 import { sql } from "../db/index.js";
+import cache from "./cache.js";
 
 const DEFAULT_NOTIFICATION_PREFS = {
     new_messages: true,
@@ -86,16 +87,41 @@ function parseNotificationPrefs(raw) {
     };
 }
 
+async function getCachedNotificationPrefs(userId) {
+    const key = `notif_prefs:${userId}`;
+    const cached = cache.get(key);
+    if (cached) return cached;
+
+    const userRows = await sql`
+        SELECT notification_preferences FROM users WHERE id = ${userId}
+    `;
+    if (userRows.length === 0) return null;
+
+    const prefs = parseNotificationPrefs(userRows[0].notification_preferences);
+    cache.set(key, prefs, 5 * 60 * 1000);
+    return prefs;
+}
+
+async function getCachedPushSubscriptions(userId) {
+    const key = `push_subs:${userId}`;
+    const cached = cache.get(key);
+    if (cached) return cached;
+
+    const subs = await sql`
+        SELECT id, endpoint, p256dh, auth FROM push_subscriptions
+        WHERE user_id = ${userId}
+    `;
+    cache.set(key, subs, 5 * 60 * 1000);
+    return subs;
+}
+
 async function sendPushToUser(userId, { type = "new_messages", chatId = null, title, body, previewBody = null, tag, url = "/home", icon = "/chattly_logo.jpg" }) {
     try {
-        await ensureVapidKeys();
+        const subs = await getCachedPushSubscriptions(userId);
+        if (subs.length === 0) return;
 
-        const userRows = await sql`
-            SELECT notification_preferences FROM users WHERE id = ${userId}
-        `;
-        if (userRows.length === 0) return;
-
-        const prefs = parseNotificationPrefs(userRows[0].notification_preferences);
+        const prefs = await getCachedNotificationPrefs(userId);
+        if (!prefs) return;
 
         if (prefs.push_enabled === false) return;
         if (prefs[type] === false) return;
@@ -105,11 +131,7 @@ async function sendPushToUser(userId, { type = "new_messages", chatId = null, ti
             if (muted) return;
         }
 
-        const subs = await sql`
-            SELECT id, endpoint, p256dh, auth FROM push_subscriptions
-            WHERE user_id = ${userId}
-        `;
-        if (subs.length === 0) return;
+        await ensureVapidKeys();
 
         // Compute unread count for badge
         const unreadRows = await sql`
@@ -150,6 +172,7 @@ async function sendPushToUser(userId, { type = "new_messages", chatId = null, ti
                 } catch (err) {
                     // Remove stale/expired subscriptions
                     if (err.statusCode === 404 || err.statusCode === 410) {
+                        cache.del(`push_subs:${userId}`);
                         await sql`DELETE FROM push_subscriptions WHERE id = ${sub.id}`.catch(() => {});
                     }
                 }
@@ -163,6 +186,7 @@ async function sendPushToUser(userId, { type = "new_messages", chatId = null, ti
 export {
     DEFAULT_NOTIFICATION_PREFS,
     parseNotificationPrefs,
+    getCachedNotificationPrefs,
     ensureVapidKeys,
     getVapidPublicKey,
     isChatMutedForUser,

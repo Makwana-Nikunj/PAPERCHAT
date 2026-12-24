@@ -5,6 +5,7 @@ import { sql } from "../db/index.js";
 import { getIO } from "../sockets/chat.sockets.js";
 import { deleteAttachmentsFromCloudinary } from "../utils/cloudinary.js";
 import { cleanupDeletedForBoth } from "./message.controllers.js";
+import cache from "../utils/cache.js";
 
 const getUserChats = asyncHandler(async (req, res) => {
     const userId = req.user?.id;
@@ -25,67 +26,55 @@ const getUserChats = asyncHandler(async (req, res) => {
                 WHEN c.user1_id = ${userId} THEN (CASE WHEN COALESCE(u2.show_last_seen, TRUE) THEN u2.last_seen ELSE NULL END)
                 ELSE (CASE WHEN COALESCE(u1.show_last_seen, TRUE) THEN u1.last_seen ELSE NULL END)
             END AS partner_last_seen,
-            (
-                SELECT
-                    CASE
-                        WHEN COALESCE(deleted_for_everyone, FALSE) THEN 'This message was deleted'
-                        WHEN NULLIF(content, '') IS NOT NULL THEN content
-                        WHEN message_type = 'image' THEN '📷 Photo'
-                        WHEN message_type = 'video' THEN '🎥 Video'
-                        WHEN message_type = 'voice' THEN '🎤 Voice message'
-                        WHEN message_type = 'audio' THEN '🎵 Audio'
-                        WHEN message_type = 'media' THEN '📎 Media attachments'
-                        ELSE '📎 Attachment'
-                    END
-                FROM messages
-                WHERE chat_id = c.id
-                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
-                ORDER BY created_at DESC LIMIT 1
-            ) AS last_message,
-            (
-                SELECT created_at FROM messages
-                WHERE chat_id = c.id
-                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
-                ORDER BY created_at DESC LIMIT 1
-            ) AS last_message_time,
-            (
-                SELECT sender_id FROM messages
-                WHERE chat_id = c.id
-                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
-                ORDER BY created_at DESC LIMIT 1
-            ) AS last_message_sender_id,
-            (
-                SELECT COALESCE(status, CASE WHEN is_read THEN 'read' WHEN COALESCE(is_delivered, FALSE) THEN 'delivered' ELSE 'sent' END)
-                FROM messages
-                WHERE chat_id = c.id
-                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
-                ORDER BY created_at DESC LIMIT 1
-            ) AS last_message_status,
-            (
-                SELECT COUNT(*)::int FROM messages
-                WHERE chat_id = c.id
-                  AND sender_id != ${userId}
-                  AND COALESCE(is_read, FALSE) = FALSE
-                  AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
-            ) AS unread_count,
-            EXISTS (
-                SELECT 1 FROM muted_chats mc
-                WHERE mc.chat_id = c.id
-                  AND mc.user_id = ${userId}
-                  AND (mc.muted_until IS NULL OR mc.muted_until > NOW())
-            ) AS is_muted,
-            (
-                SELECT mc.muted_until FROM muted_chats mc
-                WHERE mc.chat_id = c.id
-                  AND mc.user_id = ${userId}
-                  AND (mc.muted_until IS NULL OR mc.muted_until > NOW())
-                LIMIT 1
-            ) AS muted_until
+            lm.last_message,
+            lm.last_message_time,
+            lm.last_message_sender_id,
+            lm.last_message_status,
+            COALESCE(uc.unread_count, 0)::int AS unread_count,
+            (mc.id IS NOT NULL) AS is_muted,
+            mc.muted_until
         FROM chats c
         JOIN users u1 ON c.user1_id = u1.id
         JOIN users u2 ON c.user2_id = u2.id
+        LEFT JOIN LATERAL (
+            SELECT
+                CASE
+                    WHEN COALESCE(deleted_for_everyone, FALSE) THEN 'This message was deleted'
+                    WHEN NULLIF(content, '') IS NOT NULL THEN content
+                    WHEN message_type = 'image' THEN '📷 Photo'
+                    WHEN message_type = 'video' THEN '🎥 Video'
+                    WHEN message_type = 'voice' THEN '🎤 Voice message'
+                    WHEN message_type = 'audio' THEN '🎵 Audio'
+                    WHEN message_type = 'media' THEN '📎 Media attachments'
+                    ELSE '📎 Attachment'
+                END AS last_message,
+                created_at AS last_message_time,
+                sender_id AS last_message_sender_id,
+                COALESCE(status, CASE WHEN is_read THEN 'read' WHEN COALESCE(is_delivered, FALSE) THEN 'delivered' ELSE 'sent' END) AS last_message_status
+            FROM messages
+            WHERE chat_id = c.id
+              AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
+            ORDER BY created_at DESC
+            LIMIT 1
+        ) lm ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*)::int AS unread_count
+            FROM messages
+            WHERE chat_id = c.id
+              AND sender_id != ${userId}
+              AND COALESCE(is_read, FALSE) = FALSE
+              AND NOT (${userId} = ANY(COALESCE(deleted_for, '{}')))
+        ) uc ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT id, muted_until
+            FROM muted_chats
+            WHERE chat_id = c.id
+              AND user_id = ${userId}
+              AND (muted_until IS NULL OR muted_until > NOW())
+            LIMIT 1
+        ) mc ON TRUE
         WHERE c.user1_id = ${userId} OR c.user2_id = ${userId}
-        ORDER BY last_message_time DESC NULLS LAST
+        ORDER BY lm.last_message_time DESC NULLS LAST
     `;
 
     return res.status(200).json(new ApiResponse(200, chats, "Chats retrieved successfully"));
@@ -122,6 +111,7 @@ const deleteChat = asyncHandler(async (req, res) => {
     await sql`
         DELETE FROM chats WHERE id = ${chatId}
     `;
+    cache.del(`chat_meta:${chatId}`);
     return res.status(200).json(new ApiResponse(200, {}, "Chat deleted successfully"));
 });
 

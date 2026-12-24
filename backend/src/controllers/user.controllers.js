@@ -5,6 +5,7 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
 import { uploadOnCloudinary, deleteFromCloudinary } from "../utils/cloudinary.js";
 import { syncUserPrivacy } from "../sockets/chat.sockets.js";
+import cache from "../utils/cache.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 
@@ -156,6 +157,7 @@ const loginUser = asyncHandler(async (req, res) => {
 });
 
 const logoutUser = asyncHandler(async (req, res) => {
+    cache.del(`auth_user:${req.user.id}`);
     await sql`UPDATE users SET refresh_token = NULL WHERE id = ${req.user.id}`;
 
     return res
@@ -241,6 +243,7 @@ const changeUsername = asyncHandler(async (req, res) => {
                   last_seen, created_at, updated_at
     `;
 
+    cache.del(`auth_user:${req.user.id}`);
     return res.status(200).json(new ApiResponse(200, updated[0], "Username updated successfully"));
 });
 
@@ -362,6 +365,7 @@ const changeAvatar = asyncHandler(async (req, res) => {
                   last_seen, created_at, updated_at
     `;
 
+    cache.del(`auth_user:${req.user.id}`);
     return res.status(200).json(new ApiResponse(200, updated[0], "Avatar updated successfully"));
 });
 
@@ -383,6 +387,7 @@ const deleteAvatar = asyncHandler(async (req, res) => {
                   last_seen, created_at, updated_at
     `;
 
+    cache.del(`auth_user:${req.user.id}`);
     return res.status(200).json(new ApiResponse(200, updated[0], "Avatar removed successfully"));
 });
 

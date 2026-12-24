@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import ApkDownloadButton from "../components/ApkDownloadButton";
 
 export default function LandingPage() {
     const navigate = useNavigate();
@@ -43,6 +44,8 @@ export default function LandingPage() {
                         <span className="font-label text-label-lg">Get Started</span>
                         <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
                     </button>
+
+                    <ApkDownloadButton variant="outline" className="w-full min-h-11" />
                 </div>
 
                 <div className="mt-gutter-lg flex items-center gap-gutter-xs text-light-on-surface-variant">

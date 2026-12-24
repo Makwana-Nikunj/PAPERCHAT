@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { api, getAccessToken, setAccessToken, setRefreshToken } from "../services/api";
+import { clearAllLocalDataForUser } from "../utils/localMessageStore";
 
 const AuthContext = createContext(null);
 
@@ -7,6 +8,10 @@ export function AuthProvider({ children }) {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
     const isAuthenticated = !!user;
+    const userRef = useRef(user);
+    useEffect(() => {
+        userRef.current = user;
+    }, [user]);
 
     // Check for existing session on mount
     useEffect(() => {
@@ -41,10 +46,14 @@ export function AuthProvider({ children }) {
     }, []);
 
     const logout = useCallback(async () => {
+        const uid = userRef.current?.id;
         try {
             await api.post("/users/logout");
         } catch {
             // ignore
+        }
+        if (uid) {
+            clearAllLocalDataForUser(uid);
         }
         setAccessToken(null);
         setRefreshToken(null);

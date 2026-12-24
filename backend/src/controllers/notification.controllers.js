@@ -3,6 +3,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { sql } from "../db/index.js";
 import { parseNotificationPrefs, getVapidPublicKey } from "../utils/push.js";
+import cache from "../utils/cache.js";
 
 const ALLOWED_SOUNDS = new Set(["chime", "pop", "bell", "soft", "none"]);
 
@@ -64,9 +65,12 @@ const updateNotificationPreferences = asyncHandler(async (req, res) => {
         RETURNING notification_preferences
     `;
 
+    const parsed = parseNotificationPrefs(updated.notification_preferences);
+    cache.set(`notif_prefs:${req.user.id}`, parsed, 5 * 60 * 1000);
+
     return res
         .status(200)
-        .json(new ApiResponse(200, parseNotificationPrefs(updated.notification_preferences), "Notification preferences updated"));
+        .json(new ApiResponse(200, parsed, "Notification preferences updated"));
 });
 
 const subscribePush = asyncHandler(async (req, res) => {
@@ -82,6 +86,7 @@ const subscribePush = asyncHandler(async (req, res) => {
         DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth
     `;
 
+    cache.del(`push_subs:${req.user.id}`);
     return res.status(201).json(new ApiResponse(201, { subscribed: true }, "Push subscription saved"));
 });
 
@@ -96,6 +101,7 @@ const unsubscribePush = asyncHandler(async (req, res) => {
         await sql`DELETE FROM push_subscriptions WHERE user_id = ${req.user.id}`;
     }
 
+    cache.del(`push_subs:${req.user.id}`);
     return res.status(200).json(new ApiResponse(200, { subscribed: false }, "Push subscription removed"));
 });
 
@@ -158,6 +164,7 @@ const registerFcmToken = asyncHandler(async (req, res) => {
         DO UPDATE SET user_id = EXCLUDED.user_id, platform = EXCLUDED.platform, updated_at = NOW()
     `;
 
+    cache.del(`fcm_tokens:${req.user.id}`);
     return res.status(200).json(new ApiResponse(200, { registered: true }, "FCM token saved"));
 });
 
@@ -172,6 +179,7 @@ const unregisterFcmToken = asyncHandler(async (req, res) => {
         await sql`DELETE FROM fcm_tokens WHERE user_id = ${req.user.id}`;
     }
 
+    cache.del(`fcm_tokens:${req.user.id}`);
     return res.status(200).json(new ApiResponse(200, { registered: false }, "FCM token removed"));
 });
 

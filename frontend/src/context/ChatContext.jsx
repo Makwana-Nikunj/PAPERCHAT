@@ -1,6 +1,19 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { api, getAccessToken } from "../services/api";
 import { connectSocket, disconnectSocket, getSocket } from "../services/socket";
+import { clearDeliveredNativeNotifications } from "../services/nativePushNotifications";
+import {
+    getLocalChats,
+    saveLocalChats,
+    getLocalMessages,
+    upsertLocalMessages,
+    patchLocalMessages,
+    removeLocalMessages,
+    removeLocalChat,
+    enqueueOutboxMessage,
+    getOutboxMessages,
+    removeOutboxMessage,
+} from "../utils/localMessageStore";
 import { useAuth } from "./AuthContext";
 import { useNotifications } from "./NotificationContext";
 
@@ -19,6 +32,7 @@ export function ChatProvider({ children }) {
     const [typingUsers, setTypingUsers] = useState({});
     const [socketConnected, setSocketConnected] = useState(false);
     const [connectionStatus, setConnectionStatus] = useState("disconnected");
+    const [syncError, setSyncError] = useState(null);
 
     const socketRef = useRef(null);
     const activeChatRef = useRef(null);
@@ -26,6 +40,11 @@ export function ChatProvider({ children }) {
     const userRef = useRef(null);
     const notifyNewMessageRef = useRef(notifyNewMessage);
     const hasConnectedOnceRef = useRef(false);
+    const syncedChatsRef = useRef(new Set());
+    const loadChatsInFlightRef = useRef(false);
+    const syncRetryTimerRef = useRef(null);
+    const syncRetryCountRef = useRef(0);
+    const flushOutboxInFlightRef = useRef(false);
 
     useEffect(() => {
         activeChatRef.current = activeChat;
@@ -44,6 +63,21 @@ export function ChatProvider({ children }) {
     }, [notifyNewMessage]);
 
     const loadChats = useCallback(async () => {
+        const uid = userRef.current?.id;
+        if (uid && chatsRef.current.length === 0) {
+            const cached = await getLocalChats(uid);
+            if (cached.length > 0 && chatsRef.current.length === 0) {
+                setChats(cached);
+                const seeded = {};
+                cached.forEach((c) => {
+                    if (c.partner_id) seeded[String(c.partner_id)] = c.partner_last_seen ?? null;
+                });
+                setLastSeenMap(seeded);
+            }
+        }
+
+        if (loadChatsInFlightRef.current) return;
+        loadChatsInFlightRef.current = true;
         try {
             const res = await api.get("/chats");
             const list = res.data || [];
@@ -53,8 +87,17 @@ export function ChatProvider({ children }) {
                 if (c.partner_id) seeded[String(c.partner_id)] = c.partner_last_seen ?? null;
             });
             setLastSeenMap(seeded);
+            setSyncError(null);
+            if (userRef.current?.id) {
+                saveLocalChats(userRef.current.id, list);
+            }
         } catch (err) {
             console.error("Failed to load chats:", err);
+            if (typeof navigator === "undefined" || navigator.onLine !== false) {
+                setSyncError("Could not sync latest chats — showing saved data.");
+            }
+        } finally {
+            loadChatsInFlightRef.current = false;
         }
     }, []);
 
@@ -67,17 +110,140 @@ export function ChatProvider({ children }) {
         }
     }, []);
 
-    const loadMessages = useCallback(async (chatId) => {
-        setLoadingMessages(true);
+    const clearSyncRetryTimer = useCallback(() => {
+        if (syncRetryTimerRef.current) {
+            clearTimeout(syncRetryTimerRef.current);
+            syncRetryTimerRef.current = null;
+        }
+    }, []);
+
+    const mapOutboxRowToMessage = useCallback(
+        (item, uid) => ({
+            id: item.tempId,
+            chat_id: Number(item.chatId),
+            sender_id: Number(uid),
+            content: item.content,
+            reply_to_id: item.replyToId || null,
+            is_forwarded: Boolean(item.isForwarded),
+            created_at: item.createdAt,
+            status: "pending",
+            pending: true,
+        }),
+        []
+    );
+
+    const loadMessages = useCallback(async (chatId, { forceSync = false } = {}) => {
+        const cid = Number(chatId);
+        const uid = userRef.current?.id;
+
+        // 1. Hydrate immediately from phone/browser IndexedDB (< 5ms, works offline) + queued outbox
+        const [{ messages: cachedMsgs, syncMeta }, outboxItems] = await Promise.all([
+            getLocalMessages(uid, cid),
+            getOutboxMessages(uid, cid),
+        ]);
+        const pendingMsgs = (outboxItems || []).map((item) => mapOutboxRowToMessage(item, uid));
+        const hydrated = [...cachedMsgs, ...pendingMsgs];
+
+        if (hydrated.length > 0 && Number(activeChatRef.current?.id) === cid) {
+            setMessages(hydrated);
+            setLoadingMessages(false);
+        } else if (hydrated.length === 0) {
+            setLoadingMessages(true);
+        }
+
+        // 2. If this chat is already synced in the current live Socket.IO session, skip redundant DB query
+        if (!forceSync && syncedChatsRef.current.has(cid) && socketRef.current?.connected && cachedMsgs.length > 0) {
+            return;
+        }
+
         try {
-            const res = await api.get(`/messages/${chatId}`);
-            const data = res.data;
-            setMessages(data?.messages ?? data ?? []);
+            if (syncMeta?.lastMessageId > 0 && cachedMsgs.length > 0) {
+                const qs = `afterId=${syncMeta.lastMessageId}&updatedSince=${encodeURIComponent(syncMeta.updatedSince || "")}`;
+                const res = await api.get(`/messages/${cid}?${qs}`);
+                const delta = res.data || {};
+                const changedMsgs = delta.messages || [];
+                const removedIds = delta.removedIds || [];
+
+                if (changedMsgs.length > 0) {
+                    await upsertLocalMessages(uid, cid, changedMsgs, { updatedSince: delta.serverTime });
+                } else if (delta.serverTime) {
+                    await upsertLocalMessages(uid, cid, [], { updatedSince: delta.serverTime });
+                }
+                if (removedIds.length > 0) {
+                    await removeLocalMessages(uid, removedIds);
+                }
+
+                if (Number(activeChatRef.current?.id) === cid) {
+                    const mergedMap = new Map(cachedMsgs.map((m) => [Number(m.id), m]));
+                    removedIds.forEach((id) => mergedMap.delete(Number(id)));
+                    changedMsgs.forEach((m) => mergedMap.set(Number(m.id), m));
+                    const merged = Array.from(mergedMap.values()).sort((a, b) => {
+                        const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+                        const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+                        return ta !== tb ? ta - tb : Number(a.id) - Number(b.id);
+                    });
+                    const latestOutbox = (await getOutboxMessages(uid, cid)).map((it) => mapOutboxRowToMessage(it, uid));
+                    setMessages([...merged, ...latestOutbox]);
+                }
+            } else {
+                const res = await api.get(`/messages/${cid}`);
+                const data = res.data;
+                const fetched = data?.messages ?? data ?? [];
+                await upsertLocalMessages(uid, cid, fetched, {
+                    updatedSince: data?.serverTime || new Date().toISOString(),
+                    replaceChat: true,
+                });
+                if (Number(activeChatRef.current?.id) === cid) {
+                    const latestOutbox = (await getOutboxMessages(uid, cid)).map((it) => mapOutboxRowToMessage(it, uid));
+                    setMessages([...fetched, ...latestOutbox]);
+                }
+            }
+            syncedChatsRef.current.add(cid);
+            syncRetryCountRef.current = 0;
+            clearSyncRetryTimer();
+            setSyncError(null);
         } catch (err) {
             console.error("Failed to load messages:", err);
-            setMessages([]);
+            if (hydrated.length === 0 && Number(activeChatRef.current?.id) === cid) {
+                setMessages([]);
+            }
+            if (typeof navigator === "undefined" || navigator.onLine !== false) {
+                setSyncError("Sync failed — showing saved messages.");
+                if (syncRetryCountRef.current < 3) {
+                    const delays = [3000, 8000, 20000];
+                    const waitMs = delays[syncRetryCountRef.current] || 20000;
+                    syncRetryCountRef.current += 1;
+                    clearSyncRetryTimer();
+                    syncRetryTimerRef.current = setTimeout(() => {
+                        if (Number(activeChatRef.current?.id) === cid) {
+                            loadMessages(cid, { forceSync: true });
+                        }
+                    }, waitMs);
+                }
+            }
         } finally {
             setLoadingMessages(false);
+        }
+    }, [clearSyncRetryTimer, mapOutboxRowToMessage]);
+
+    const flushOutbox = useCallback(async (sock) => {
+        const uid = userRef.current?.id;
+        if (!uid || !sock?.connected || flushOutboxInFlightRef.current) return;
+        flushOutboxInFlightRef.current = true;
+        try {
+            const queued = await getOutboxMessages(uid);
+            for (const item of queued) {
+                if (!sock.connected) break;
+                sock.emit("send_message", {
+                    chatId: item.chatId,
+                    content: item.content,
+                    replyToId: item.replyToId || null,
+                    isForwarded: Boolean(item.isForwarded),
+                });
+                await removeOutboxMessage(uid, item.tempId);
+            }
+        } finally {
+            flushOutboxInFlightRef.current = false;
         }
     }, []);
 
@@ -87,6 +253,7 @@ export function ChatProvider({ children }) {
             disconnectSocket();
             socketRef.current = null;
             hasConnectedOnceRef.current = false;
+            syncedChatsRef.current.clear();
             setSocketConnected(false);
             setConnectionStatus("disconnected");
             return;
@@ -102,15 +269,18 @@ export function ChatProvider({ children }) {
         const handleConnect = () => {
             setSocketConnected(true);
             setConnectionStatus("connected");
+            setSyncError(null);
             sock.emit("get_online_users");
+            flushOutbox(sock);
 
-            // On reconnect after network drop, re-join active chat & resync state
+            // On reconnect after network drop, mark cached chats stale and resync delta
             if (hasConnectedOnceRef.current) {
+                syncedChatsRef.current.clear();
                 loadChats();
                 const current = activeChatRef.current;
                 if (current?.id) {
                     sock.emit("join_chat", current.id);
-                    loadMessages(current.id);
+                    loadMessages(current.id, { forceSync: true });
                     sock.emit("mark_read", { chatId: current.id });
                 }
             }
@@ -163,9 +333,28 @@ export function ChatProvider({ children }) {
             const isActive = currentChat && Number(currentChat.id) === Number(message.chat_id);
             const isOwn = currentUser && Number(message.sender_id) === Number(currentUser.id);
 
+            if (currentUser?.id && message?.chat_id) {
+                upsertLocalMessages(currentUser.id, message.chat_id, [message], {
+                    advanceCursor: syncedChatsRef.current.has(Number(message.chat_id)),
+                });
+            }
+
             if (isActive) {
                 setMessages((prev) => {
                     if (prev.some((m) => m.id === message.id)) return prev;
+                    if (isOwn) {
+                        const pendingIdx = prev.findIndex(
+                            (m) =>
+                                m.pending &&
+                                Number(m.chat_id) === Number(message.chat_id) &&
+                                m.content === message.content
+                        );
+                        if (pendingIdx !== -1) {
+                            const next = [...prev];
+                            next.splice(pendingIdx, 1, message);
+                            return next;
+                        }
+                    }
                     return [...prev, message];
                 });
 
@@ -231,6 +420,11 @@ export function ChatProvider({ children }) {
         const handleMessagesDelivered = ({ chatId, messageIds }) => {
             if (!Array.isArray(messageIds) || messageIds.length === 0) return;
             const idSet = new Set(messageIds.map(Number));
+            if (userRef.current?.id) {
+                patchLocalMessages(userRef.current.id, messageIds, (m) =>
+                    !m.is_read ? { ...m, is_delivered: true, status: "delivered" } : null
+                );
+            }
             setMessages((prev) =>
                 prev.map((m) =>
                     idSet.has(Number(m.id)) && !m.is_read
@@ -250,6 +444,14 @@ export function ChatProvider({ children }) {
         const handleMessagesRead = ({ chatId, messageIds }) => {
             if (!Array.isArray(messageIds) || messageIds.length === 0) return;
             const idSet = new Set(messageIds.map(Number));
+            if (userRef.current?.id) {
+                patchLocalMessages(userRef.current.id, messageIds, (m) => ({
+                    ...m,
+                    is_delivered: true,
+                    is_read: true,
+                    status: "read",
+                }));
+            }
             setMessages((prev) =>
                 prev.map((m) =>
                     idSet.has(Number(m.id))
@@ -278,6 +480,9 @@ export function ChatProvider({ children }) {
         };
 
         const handleMessageUpdated = (updatedMsg) => {
+            if (userRef.current?.id && updatedMsg?.chat_id) {
+                upsertLocalMessages(userRef.current.id, updatedMsg.chat_id, [updatedMsg]);
+            }
             setMessages((prev) =>
                 prev.map((m) => (Number(m.id) === Number(updatedMsg.id) ? updatedMsg : m))
             );
@@ -286,6 +491,9 @@ export function ChatProvider({ children }) {
         const handleMessagesDeletedForMe = ({ messageIds }) => {
             if (!Array.isArray(messageIds)) return;
             const idSet = new Set(messageIds.map(Number));
+            if (userRef.current?.id) {
+                removeLocalMessages(userRef.current.id, messageIds);
+            }
             setMessages((prev) => prev.filter((m) => !idSet.has(Number(m.id))));
             loadChats();
         };
@@ -293,6 +501,17 @@ export function ChatProvider({ children }) {
         const handleMessagesDeletedForEveryone = ({ chatId, messageIds }) => {
             if (!Array.isArray(messageIds)) return;
             const idSet = new Set(messageIds.map(Number));
+            if (userRef.current?.id) {
+                patchLocalMessages(userRef.current.id, messageIds, (m) => ({
+                    ...m,
+                    deleted_for_everyone: true,
+                    content: "This message was deleted",
+                    message_type: "text",
+                    attachments: [],
+                    is_pinned: false,
+                    reactions: [],
+                }));
+            }
             setMessages((prev) =>
                 prev.map((m) =>
                     idSet.has(Number(m.id))
@@ -318,12 +537,26 @@ export function ChatProvider({ children }) {
         };
 
         const handleReactionUpdated = ({ messageId, reactions }) => {
+            if (userRef.current?.id) {
+                patchLocalMessages(userRef.current.id, [messageId], (m) => ({
+                    ...m,
+                    reactions: reactions || [],
+                }));
+            }
             setMessages((prev) =>
                 prev.map((m) => (Number(m.id) === Number(messageId) ? { ...m, reactions: reactions || [] } : m))
             );
         };
 
         const handlePinnedUpdated = ({ messageId, is_pinned, pinned_by, pinned_at }) => {
+            if (userRef.current?.id) {
+                patchLocalMessages(userRef.current.id, [messageId], (m) => ({
+                    ...m,
+                    is_pinned,
+                    pinned_by,
+                    pinned_at,
+                }));
+            }
             setMessages((prev) =>
                 prev.map((m) =>
                     Number(m.id) === Number(messageId) ? { ...m, is_pinned, pinned_by, pinned_at } : m
@@ -355,6 +588,13 @@ export function ChatProvider({ children }) {
             if (!sock.connected) {
                 setConnectionStatus("reconnecting");
                 sock.connect();
+            } else {
+                flushOutbox(sock);
+                syncedChatsRef.current.clear();
+                loadChats();
+                if (activeChatRef.current?.id) {
+                    loadMessages(activeChatRef.current.id, { forceSync: true });
+                }
             }
         };
 
@@ -389,6 +629,7 @@ export function ChatProvider({ children }) {
         }
 
         return () => {
+            clearSyncRetryTimer();
             sock.off("connect", handleConnect);
             sock.off("disconnect", handleDisconnect);
             sock.io.off("reconnect_attempt", handleReconnectAttempt);
@@ -417,7 +658,7 @@ export function ChatProvider({ children }) {
             setLastSeenMap({});
             setTypingUsers({});
         };
-    }, [isAuthenticated, loadChats, loadMessages]);
+    }, [isAuthenticated, loadChats, loadMessages, flushOutbox, clearSyncRetryTimer]);
 
     // Load chats when authenticated
     useEffect(() => {
@@ -443,6 +684,7 @@ export function ChatProvider({ children }) {
         setChats((prev) =>
             prev.map((c) => (Number(c.id) === Number(chatId) ? { ...c, unread_count: 0 } : c))
         );
+        clearDeliveredNativeNotifications();
     }, []);
 
     const switchChat = useCallback(
@@ -462,17 +704,78 @@ export function ChatProvider({ children }) {
         [loadMessages, markChatRead]
     );
 
-    const sendMessage = useCallback((chatId, content, { replyToId = null, isForwarded = false } = {}) => {
-        const sock = socketRef.current || getSocket();
-        if (sock && content?.trim()) {
-            sock.emit("send_message", {
-                chatId,
-                content: content.trim(),
+    const sendMessage = useCallback(
+        (chatId, content, { replyToId = null, isForwarded = false } = {}) => {
+            const trimmed = content?.trim();
+            if (!trimmed || !chatId) return;
+            const cid = Number(chatId);
+            const uid = userRef.current?.id;
+            const sock = socketRef.current || getSocket();
+
+            if (sock?.connected) {
+                sock.emit("send_message", {
+                    chatId: cid,
+                    content: trimmed,
+                    replyToId,
+                    isForwarded,
+                });
+                return;
+            }
+
+            // Offline fallback: queue in IndexedDB outbox and show pending bubble
+            const tempId = `pending_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            const createdAt = new Date().toISOString();
+            const item = {
+                tempId,
+                chatId: cid,
+                content: trimmed,
                 replyToId,
                 isForwarded,
+                createdAt,
+            };
+
+            if (uid) {
+                enqueueOutboxMessage(uid, item);
+            }
+
+            const pendingMsg = mapOutboxRowToMessage(item, uid || 0);
+            if (Number(activeChatRef.current?.id) === cid) {
+                setMessages((prev) => [...prev, pendingMsg]);
+            }
+            setChats((prev) => {
+                const idx = prev.findIndex((c) => Number(c.id) === cid);
+                if (idx === -1) return prev;
+                const updated = {
+                    ...prev[idx],
+                    last_message: trimmed,
+                    last_message_time: createdAt,
+                    last_message_sender_id: uid,
+                    last_message_status: "pending",
+                };
+                const rest = prev.filter((_, i) => i !== idx);
+                return [updated, ...rest];
             });
+        },
+        [mapOutboxRowToMessage]
+    );
+
+    const retrySync = useCallback(() => {
+        syncRetryCountRef.current = 0;
+        clearSyncRetryTimer();
+        setSyncError(null);
+        syncedChatsRef.current.clear();
+        const sock = socketRef.current || getSocket();
+        if (sock && !sock.connected) {
+            setConnectionStatus("reconnecting");
+            sock.connect();
+        } else if (sock?.connected) {
+            flushOutbox(sock);
         }
-    }, []);
+        loadChats();
+        if (activeChatRef.current?.id) {
+            loadMessages(activeChatRef.current.id, { forceSync: true });
+        }
+    }, [clearSyncRetryTimer, flushOutbox, loadChats, loadMessages]);
 
     const forwardMessages = useCallback((messageIds, targetChatIds) => {
         const sock = socketRef.current || getSocket();
@@ -562,6 +865,10 @@ export function ChatProvider({ children }) {
         async (chatId) => {
             try {
                 await api.delete(`/chats/${chatId}`);
+                syncedChatsRef.current.delete(Number(chatId));
+                if (userRef.current?.id) {
+                    removeLocalChat(userRef.current.id, chatId);
+                }
                 setChats((prev) => prev.filter((c) => c.id !== chatId));
                 if (activeChat?.id === chatId) {
                     setActiveChat(null);
@@ -579,6 +886,9 @@ export function ChatProvider({ children }) {
             if (!chatId) return { clearedIds: [], count: 0, range };
             const res = await api.post(`/chats/${chatId}/clear`, { range });
             const clearedIds = res.data?.clearedIds || [];
+            if (clearedIds.length > 0 && userRef.current?.id) {
+                await removeLocalMessages(userRef.current.id, clearedIds);
+            }
             if (clearedIds.length > 0 && Number(activeChat?.id) === Number(chatId)) {
                 const idSet = new Set(clearedIds.map(Number));
                 setMessages((prev) => prev.filter((m) => !idSet.has(Number(m.id))));
@@ -665,6 +975,8 @@ export function ChatProvider({ children }) {
                 typingUsers,
                 socketConnected,
                 connectionStatus,
+                syncError,
+                retrySync,
                 totalUnreadCount,
                 isUserOnline,
                 getPartnerLastSeen,
