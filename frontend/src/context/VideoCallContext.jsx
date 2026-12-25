@@ -869,6 +869,7 @@ export function VideoCallProvider({ children }) {
         const nextFacing = prevFacing === "user" ? "environment" : "user";
         const oldTrack = stream.getVideoTracks()[0];
         const oldDeviceId = oldTrack?.getSettings?.().deviceId || "";
+        const audioTracks = stream.getAudioTracks();
         const peer = peerRef.current;
         const videoSender =
             peer?.getSenders?.().find((s) => s.track?.kind === "video") ||
@@ -877,59 +878,100 @@ export function VideoCallProvider({ children }) {
             )?.sender ||
             null;
 
-        const acquireCameraStream = async (targetFacing, avoidDeviceId) => {
-            const constraintList = [{ video: { facingMode: { exact: targetFacing } }, audio: false }];
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-            // On Android WebView/Chromium, deviceId fallback reliably picks the physical front/rear lens
-            try {
-                const devices = await navigator.mediaDevices.enumerateDevices();
-                const cams = devices.filter((d) => d.kind === "videoinput" && d.deviceId);
-                const wantBack = targetFacing === "environment";
-                const byLabel = cams.find((d) => {
-                    const label = (d.label || "").toLowerCase();
-                    const matches = wantBack
-                        ? /back|rear|environment/.test(label)
-                        : /front|user|selfie/.test(label);
-                    return matches && d.deviceId !== avoidDeviceId;
-                });
-                const otherCam = byLabel || cams.find((d) => d.deviceId !== avoidDeviceId);
-                if (otherCam) {
-                    constraintList.push({ video: { deviceId: { exact: otherCam.deviceId } }, audio: false });
-                }
-            } catch {
-                // ignore enumerateDevices errors
-            }
+        let cams = [];
+        try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            cams = devices.filter((d) => d.kind === "videoinput" && d.deviceId);
+        } catch {
+            cams = [];
+        }
 
-            constraintList.push({ video: { facingMode: { ideal: targetFacing } }, audio: false });
+        const getOrderedCandidates = (targetFacing, avoidId) => {
+            const wantBack = targetFacing === "environment";
+            const others = cams.filter((d) => d.deviceId !== avoidId);
+            const score = (d) => {
+                const label = (d.label || "").toLowerCase();
+                if (/depth|ir|tof|bokeh|macro/.test(label)) return 50;
+                const matchesFacing = wantBack
+                    ? /back|rear|environment/.test(label)
+                    : /front|user|selfie/.test(label);
+                const matches0 = /\b0\b/.test(label);
+                if (matchesFacing && matches0) return 0;
+                if (matchesFacing) return 1;
+                return 10;
+            };
+            return [...others].sort((a, b) => score(a) - score(b));
+        };
 
-            for (const constraints of constraintList) {
+        const tryAcquire = async (constraints, { rejectSameAsPrev = true } = {}) => {
+            for (let attempt = 0; attempt < 2; attempt += 1) {
                 try {
                     const s = await navigator.mediaDevices.getUserMedia(constraints);
                     const track = s.getVideoTracks()[0];
-                    if (track) return s;
-                } catch {
-                    // try next strategy
+                    if (!track) {
+                        s.getTracks().forEach((t) => t.stop());
+                        return null;
+                    }
+                    const settings = track.getSettings?.() || {};
+                    const isSameDevice = oldDeviceId && settings.deviceId && settings.deviceId === oldDeviceId;
+                    const isSameFacing = settings.facingMode && settings.facingMode === prevFacing;
+                    if (rejectSameAsPrev && cams.length > 1 && (isSameDevice || isSameFacing)) {
+                        s.getTracks().forEach((t) => t.stop());
+                        return null;
+                    }
+                    return s;
+                } catch (err) {
+                    const transientBusy = err?.name === "NotReadableError" || err?.name === "AbortError";
+                    if (attempt === 0 && transientBusy) {
+                        await sleep(240);
+                        continue;
+                    }
+                    return null;
                 }
             }
             return null;
         };
 
+        const acquireForFacing = async (targetFacing, avoidId, requireDifferent) => {
+            const candidates = getOrderedCandidates(targetFacing, avoidId);
+            const strategyList = [
+                { video: { facingMode: { exact: targetFacing } }, audio: false },
+                ...candidates.map((d) => ({ video: { deviceId: { exact: d.deviceId } }, audio: false })),
+                { video: { facingMode: { ideal: targetFacing } }, audio: false },
+            ];
+            for (const constraints of strategyList) {
+                const s = await tryAcquire(constraints, { rejectSameAsPrev: requireDifferent });
+                if (s) return s;
+            }
+            return null;
+        };
+
         try {
-            // Stop the active camera FIRST so Android Camera2 HAL releases the hardware lock before opening the other lens
+            // Detach video preview & stop active track so Android Camera2 HAL fully releases hardware before opening other lens
             if (oldTrack) {
+                setLocalStream(new MediaStream(audioTracks));
                 oldTrack.stop();
                 stream.removeTrack(oldTrack);
+                await sleep(180);
             }
 
-            let newVideoStream = await acquireCameraStream(nextFacing, oldDeviceId);
+            let newVideoStream = await acquireForFacing(nextFacing, oldDeviceId, true);
             let targetFacingUsed = nextFacing;
 
-            // If switching failed (e.g. single-camera device), restore previous camera so call doesn't go black
+            // If switching failed (e.g. only 1 physical camera or hardware lock), restore previous camera
             if (!newVideoStream) {
                 targetFacingUsed = prevFacing;
+                if (cams.length <= 1) {
+                    setCallError("Only one camera available on this device.");
+                } else {
+                    setCallError("Could not switch to rear camera — restoring camera.");
+                }
                 newVideoStream =
-                    (await acquireCameraStream(prevFacing, "")) ||
-                    (await navigator.mediaDevices.getUserMedia({ video: true, audio: false }).catch(() => null));
+                    (oldDeviceId ? await tryAcquire({ video: { deviceId: { exact: oldDeviceId } }, audio: false }, { rejectSameAsPrev: false }) : null) ||
+                    (await acquireForFacing(prevFacing, "", false)) ||
+                    (await tryAcquire({ video: true, audio: false }, { rejectSameAsPrev: false }));
             }
 
             const newTrack = newVideoStream?.getVideoTracks?.()[0];
@@ -941,7 +983,6 @@ export function VideoCallProvider({ children }) {
                 await videoSender.replaceTrack(newTrack);
             }
 
-            const audioTracks = stream.getAudioTracks();
             const updatedStream = new MediaStream([...audioTracks, newTrack]);
             if (!videoSender && peer) {
                 peer.addTrack(newTrack, updatedStream);

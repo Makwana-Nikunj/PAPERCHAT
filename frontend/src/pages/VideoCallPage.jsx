@@ -25,6 +25,8 @@ export default function VideoCallPage() {
         callPartner,
         callDuration,
         connectionQuality,
+        callError,
+        setCallError,
         isVideoEnabled,
         isAudioEnabled,
         facingMode,
@@ -58,9 +60,11 @@ export default function VideoCallPage() {
 
     // Attach local stream
     useEffect(() => {
-        if (localVideoRef.current && localStream) {
-            localVideoRef.current.srcObject = localStream;
-            localVideoRef.current.play?.().catch(() => {});
+        if (localVideoRef.current) {
+            localVideoRef.current.srcObject = localStream || null;
+            if (localStream) {
+                localVideoRef.current.play?.().catch(() => {});
+            }
         }
     }, [localStream]);
 
@@ -108,6 +112,12 @@ export default function VideoCallPage() {
             return () => clearTimeout(timer);
         }
     }, [callStatus, callActive, navigate]);
+
+    useEffect(() => {
+        if (!callError) return;
+        const t = setTimeout(() => setCallError(null), 4000);
+        return () => clearTimeout(t);
+    }, [callError, setCallError]);
 
     const handleEndCall = () => {
         if (document.pictureInPictureElement) {
@@ -209,6 +219,11 @@ export default function VideoCallPage() {
             </div>
 
             {/* Remote Video or Voice Call Waiting/Active Avatar */}
+            {callError && (
+                <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-black/75 text-white border border-white/20 font-label text-label-sm shadow-lg max-w-[90vw] truncate">
+                    {callError}
+                </div>
+            )}
             <div className="call-remote-container">
                 {!isVoiceCall && remoteStream ? (
                     <video
