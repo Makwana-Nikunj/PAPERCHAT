@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { useVideoCall } from "../context/useVideoCall";
+import LinkifiedText from "./LinkifiedText";
 import { uploadChatMedia, downloadMediaWithProgress } from "../services/api";
 import { MessageAttachments, MediaLightbox } from "./MediaAttachments";
 import MediaManagerModal from "./MediaManagerModal";
@@ -1262,7 +1263,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                                                         )}
                                                         {msg.content && (
                                                             <p className="font-body text-body-md md:text-body-lg break-words whitespace-pre-wrap">
-                                                                {msg.content}
+                                                                <LinkifiedText text={msg.content} disabled={selectionMode} />
                                                             </p>
                                                         )}
                                                     </div>

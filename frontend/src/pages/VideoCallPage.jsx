@@ -31,6 +31,7 @@ export default function VideoCallPage() {
         audioOutputDevices,
         selectedAudioOutputId,
         isSpeakerOn,
+        activeCallChatId,
         endCall,
         toggleVideo,
         toggleAudio,
@@ -114,8 +115,10 @@ export default function VideoCallPage() {
     };
 
     const handleMinimizeToInAppPiP = () => {
-        navigate("/home", {
-            state: { pipChatId: chatId, partnerName, partnerAvatar },
+        const targetChatId = activeCallChatId || (chatId && chatId !== "active" ? chatId : null);
+        navigate(targetChatId ? `/home?chat=${targetChatId}` : "/home", {
+            replace: true,
+            state: { pipChatId: targetChatId || chatId, partnerName, partnerAvatar },
         });
     };
 

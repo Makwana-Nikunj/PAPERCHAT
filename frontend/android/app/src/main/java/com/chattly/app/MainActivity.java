@@ -48,6 +48,30 @@ public class MainActivity extends BridgeActivity {
             getContext().startActivity(intent);
             call.resolve();
         }
+
+        @PluginMethod
+        public void openExternalUrl(PluginCall call) {
+            String rawUrl = call.getString("url");
+            if (rawUrl == null || rawUrl.trim().isEmpty()) {
+                call.reject("URL is required");
+                return;
+            }
+            try {
+                Uri uri = Uri.parse(rawUrl.trim());
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                    call.reject("Only http and https URLs are supported");
+                    return;
+                }
+                Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Unable to open URL", e);
+            }
+        }
     }
 
     @Override
