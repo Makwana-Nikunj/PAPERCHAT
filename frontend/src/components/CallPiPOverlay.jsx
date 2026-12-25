@@ -36,8 +36,6 @@ export default function CallPiPOverlay() {
         isVideoEnabled,
         facingMode,
         toggleAudio,
-        toggleVideo,
-        switchCamera,
         endCall,
     } = useVideoCall();
 
@@ -203,13 +201,14 @@ export default function CallPiPOverlay() {
             ref={pipRef}
             style={dragStyle}
             {...dragProps}
-            title="Drag to move anywhere on chat screen"
-            className={`fixed bottom-20 right-3 sm:right-5 z-50 w-44 sm:w-52 rounded-2xl bg-[#0b1715] text-white border shadow-2xl overflow-hidden flex flex-col ${
-                isDragging ? "border-whatsapp-bright scale-[1.03]" : "border-white/20"
+            onClick={expandToFullCall}
+            title="Drag to move · Tap to expand"
+            className={`fixed bottom-20 right-3 sm:right-5 z-50 w-[300px] sm:w-[354px] max-w-[calc(100vw-24px)] rounded-2xl bg-[#0b1715] text-white border shadow-2xl overflow-hidden flex flex-col cursor-pointer ${
+                isDragging ? "border-whatsapp-bright scale-[1.02]" : "border-white/20"
             }`}
         >
-            {/* Mini Mirror of Full-Screen Video Call (Both Remote & Local Users) */}
-            <div className="relative h-56 sm:h-64 bg-gradient-to-b from-[#132924] to-[#081210] overflow-hidden">
+            {/* 1.7x Mini Mirror of Full-Screen Video Call (Both Remote & Local Users) */}
+            <div className="relative h-[380px] sm:h-[435px] max-h-[68vh] bg-gradient-to-b from-[#132924] to-[#081210] overflow-hidden">
                 {/* Primary Layer: Remote User */}
                 {remoteStream ? (
                     <video
@@ -219,39 +218,42 @@ export default function CallPiPOverlay() {
                         className="w-full h-full object-cover"
                     />
                 ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center gap-2 px-3 text-center">
-                        <div className="w-14 h-14 rounded-full overflow-hidden bg-light-primary-container text-white flex items-center justify-center ring-2 ring-whatsapp-bright/60 shadow-md">
+                    <div className="w-full h-full flex flex-col items-center justify-center gap-3 px-4 text-center">
+                        <div className="w-20 h-20 rounded-full overflow-hidden bg-light-primary-container text-white flex items-center justify-center ring-2 ring-whatsapp-bright/60 shadow-md">
                             {partnerAvatar ? (
                                 <img src={partnerAvatar} alt={partnerName} className="w-full h-full object-cover" />
                             ) : (
-                                <span className="font-title text-title-lg">{getInitial(partnerName)}</span>
+                                <span className="font-title text-headline-md">{getInitial(partnerName)}</span>
                             )}
                         </div>
-                        <span className="font-title text-title-md text-white truncate max-w-full">{partnerName}</span>
-                        <span className="font-mono text-[11px] text-white/75">{statusText}</span>
+                        <span className="font-title text-title-lg text-white truncate max-w-full">{partnerName}</span>
+                        <span className="font-mono text-label-md text-white/75">{statusText}</span>
                     </div>
                 )}
 
                 {/* Top Overlay: Partner Name, Live Duration & Expand Button */}
-                <div className="absolute top-0 inset-x-0 px-2 py-1.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between gap-1">
-                    <div className="min-w-0 flex items-center gap-1.5 px-1.5 py-0.5 rounded-full bg-black/45 backdrop-blur-xs">
+                <div className="absolute top-0 inset-x-0 px-3 py-2.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-xs">
                         <span className={`w-2 h-2 rounded-full shrink-0 ${qualityDotClass}`} aria-hidden="true" />
-                        <span className="font-label text-[11px] text-white truncate max-w-[78px]">{partnerName}</span>
-                        <span className="font-mono text-[10px] text-white/85 shrink-0">{statusText}</span>
+                        <span className="font-label text-label-sm text-white truncate max-w-[140px]">{partnerName}</span>
+                        <span className="font-mono text-[11px] text-white/85 shrink-0">{statusText}</span>
                     </div>
                     <button
                         type="button"
-                        onClick={expandToFullCall}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            expandToFullCall();
+                        }}
                         aria-label="Expand video call"
                         title="Expand to full screen"
-                        className="w-7 h-7 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                        className="w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center shrink-0 cursor-pointer"
                     >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_full</span>
+                        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_full</span>
                     </button>
                 </div>
 
                 {/* Inner Corner PiP: Local User ("You") */}
-                <div className="absolute bottom-11 right-2 w-14 h-20 sm:w-16 sm:h-22 rounded-lg overflow-hidden border border-white/35 shadow-lg bg-black/85 pointer-events-none">
+                <div className="absolute bottom-3 right-3 w-24 h-32 sm:w-28 sm:h-36 rounded-xl overflow-hidden border border-white/35 shadow-lg bg-black/85 pointer-events-none">
                     {localStream ? (
                         <>
                             <video
@@ -264,7 +266,7 @@ export default function CallPiPOverlay() {
                             />
                             {!isVideoEnabled && (
                                 <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-0.5">
-                                    <span className="material-symbols-outlined text-[18px] text-white/85" aria-hidden="true">
+                                    <span className="material-symbols-outlined text-[24px] text-white/85" aria-hidden="true">
                                         videocam_off
                                     </span>
                                 </div>
@@ -275,57 +277,10 @@ export default function CallPiPOverlay() {
                             {myAvatar ? (
                                 <img src={myAvatar} alt={myName} className="w-full h-full object-cover" />
                             ) : (
-                                <span className="font-label text-label-sm">{getInitial(myName)}</span>
+                                <span className="font-label text-title-md">{getInitial(myName)}</span>
                             )}
                         </div>
                     )}
-                </div>
-
-                {/* Bottom Overlay Controls */}
-                <div className="absolute bottom-0 inset-x-0 px-2 py-1.5 bg-gradient-to-t from-black/85 via-black/55 to-transparent flex items-center justify-center gap-1.5">
-                    <button
-                        type="button"
-                        onClick={toggleAudio}
-                        aria-label={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                            isAudioEnabled ? "bg-white/15 hover:bg-white/25 text-white" : "bg-light-error text-white"
-                        }`}
-                    >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                            {isAudioEnabled ? "mic" : "mic_off"}
-                        </span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={toggleVideo}
-                        aria-label={isVideoEnabled ? "Turn off camera" : "Turn on camera"}
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                            isVideoEnabled ? "bg-white/15 hover:bg-white/25 text-white" : "bg-light-error text-white"
-                        }`}
-                    >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                            {isVideoEnabled ? "videocam" : "videocam_off"}
-                        </span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={switchCamera}
-                        aria-label="Switch camera"
-                        title="Switch front/rear camera"
-                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition-colors"
-                    >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                            flip_camera_ios
-                        </span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={endCall}
-                        aria-label="End call"
-                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-light-error hover:opacity-90 text-white flex items-center justify-center cursor-pointer transition-opacity"
-                    >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">call_end</span>
-                    </button>
                 </div>
             </div>
         </div>
