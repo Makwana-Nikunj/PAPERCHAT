@@ -203,12 +203,12 @@ export default function CallPiPOverlay() {
             {...dragProps}
             onClick={expandToFullCall}
             title="Drag to move · Tap to expand"
-            className={`fixed bottom-20 right-3 sm:right-5 z-50 w-[300px] sm:w-[354px] max-w-[calc(100vw-24px)] rounded-2xl bg-[#0b1715] text-white border shadow-2xl overflow-hidden flex flex-col cursor-pointer ${
+            className={`fixed bottom-20 right-3 sm:right-5 z-50 w-[228px] sm:w-[270px] max-w-[calc(100vw-24px)] rounded-2xl bg-[#0b1715] text-white border shadow-2xl overflow-hidden flex flex-col cursor-pointer ${
                 isDragging ? "border-whatsapp-bright scale-[1.02]" : "border-white/20"
             }`}
         >
-            {/* 1.7x Mini Mirror of Full-Screen Video Call (Both Remote & Local Users) */}
-            <div className="relative h-[380px] sm:h-[435px] max-h-[68vh] bg-gradient-to-b from-[#132924] to-[#081210] overflow-hidden">
+            {/* 1.3x W / 1.5x H Mini Mirror of Full-Screen Video Call (Both Remote & Local Users) */}
+            <div className="relative h-[336px] sm:h-[384px] max-h-[65vh] bg-gradient-to-b from-[#132924] to-[#081210] overflow-hidden">
                 {/* Primary Layer: Remote User */}
                 {remoteStream ? (
                     <video
@@ -253,7 +253,7 @@ export default function CallPiPOverlay() {
                 </div>
 
                 {/* Inner Corner PiP: Local User ("You") */}
-                <div className="absolute bottom-3 right-3 w-24 h-32 sm:w-28 sm:h-36 rounded-xl overflow-hidden border border-white/35 shadow-lg bg-black/85 pointer-events-none">
+                <div className="absolute bottom-3 right-3 w-[74px] h-[112px] sm:w-[84px] sm:h-[126px] rounded-xl overflow-hidden border border-white/35 shadow-lg bg-black/85 pointer-events-none">
                     {localStream ? (
                         <>
                             <video

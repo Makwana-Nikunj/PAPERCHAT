@@ -60,6 +60,7 @@ export default function VideoCallPage() {
     useEffect(() => {
         if (localVideoRef.current && localStream) {
             localVideoRef.current.srcObject = localStream;
+            localVideoRef.current.play?.().catch(() => {});
         }
     }, [localStream]);
 
@@ -67,9 +68,11 @@ export default function VideoCallPage() {
     useEffect(() => {
         if (remoteVideoRef.current && remoteStream && !isVoiceCall) {
             remoteVideoRef.current.srcObject = remoteStream;
+            remoteVideoRef.current.play?.().catch(() => {});
         }
         if (remoteAudioRef.current && remoteStream && isVoiceCall) {
             remoteAudioRef.current.srcObject = remoteStream;
+            remoteAudioRef.current.play?.().catch(() => {});
         }
     }, [remoteStream, isVoiceCall]);
 
