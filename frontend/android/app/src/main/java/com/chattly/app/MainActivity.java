@@ -1,7 +1,10 @@
 package com.chattly.app;
 
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,10 +21,12 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.List;
 
 public class MainActivity extends BridgeActivity {
 
@@ -71,6 +76,103 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 call.reject("Unable to open URL", e);
             }
+        }
+
+        @PluginMethod
+        public void setAudioRoute(PluginCall call) {
+            boolean speaker = Boolean.TRUE.equals(call.getBoolean("speaker", true));
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                call.reject("AudioManager unavailable");
+                return;
+            }
+            try {
+                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                boolean appliedSpeaker = speaker;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    List<AudioDeviceInfo> devices = am.getAvailableCommunicationDevices();
+                    AudioDeviceInfo target = null;
+                    if (speaker) {
+                        for (AudioDeviceInfo dev : devices) {
+                            if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                                target = dev;
+                                break;
+                            }
+                        }
+                    } else {
+                        for (AudioDeviceInfo dev : devices) {
+                            int t = dev.getType();
+                            if (t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                                    || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                                    || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                                    || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                                    || t == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                                target = dev;
+                                break;
+                            }
+                        }
+                        if (target == null) {
+                            for (AudioDeviceInfo dev : devices) {
+                                if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                                    target = dev;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (target != null) {
+                        boolean ok = am.setCommunicationDevice(target);
+                        if (!ok) {
+                            am.setSpeakerphoneOn(speaker);
+                        }
+                    } else {
+                        am.clearCommunicationDevice();
+                        am.setSpeakerphoneOn(speaker);
+                    }
+                    AudioDeviceInfo current = am.getCommunicationDevice();
+                    if (current != null) {
+                        appliedSpeaker = current.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                    }
+                } else {
+                    am.setSpeakerphoneOn(speaker);
+                    appliedSpeaker = am.isSpeakerphoneOn();
+                }
+
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(() ->
+                        getActivity().setVolumeControlStream(AudioManager.STREAM_VOICE_CALL)
+                    );
+                }
+
+                JSObject res = new JSObject();
+                res.put("speakerOn", appliedSpeaker);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Failed to switch audio route", e);
+            }
+        }
+
+        @PluginMethod
+        public void resetAudioRoute(PluginCall call) {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        am.clearCommunicationDevice();
+                    }
+                    am.setSpeakerphoneOn(false);
+                    am.setMode(AudioManager.MODE_NORMAL);
+                } catch (Exception ignored) {
+                }
+            }
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(() ->
+                    getActivity().setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE)
+                );
+            }
+            call.resolve();
         }
     }
 

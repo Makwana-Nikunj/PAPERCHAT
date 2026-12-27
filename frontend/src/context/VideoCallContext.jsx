@@ -1,4 +1,5 @@
 import { createContext, useEffect, useRef, useState, useCallback } from "react";
+import { registerPlugin } from "@capacitor/core";
 import { getSocket } from "../services/socket";
 import { api } from "../services/api";
 import { useAuth } from "./AuthContext";
@@ -21,6 +22,8 @@ import {
 
 const VideoCallContext = createContext(null);
 export { VideoCallContext };
+
+const ChattlySettings = registerPlugin("ChattlySettings");
 
 function buildIceServers() {
     const servers = [
@@ -116,6 +119,29 @@ export function VideoCallProvider({ children }) {
     const [audioOutputDevices, setAudioOutputDevices] = useState([]);
     const [selectedAudioOutputId, setSelectedAudioOutputId] = useState("");
     const [isSpeakerOn, setIsSpeakerOn] = useState(true);
+    const isSpeakerOnRef = useRef(true);
+
+    const applyNativeAudioRoute = useCallback(async (speaker) => {
+        if (!isNativeAndroid()) return null;
+        try {
+            const res = await ChattlySettings.setAudioRoute({ speaker: Boolean(speaker) });
+            if (typeof res?.speakerOn === "boolean") {
+                return res.speakerOn;
+            }
+        } catch (err) {
+            console.warn("Native setAudioRoute failed:", err);
+        }
+        return null;
+    }, []);
+
+    const resetNativeAudioRoute = useCallback(async () => {
+        if (!isNativeAndroid()) return;
+        try {
+            await ChattlySettings.resetAudioRoute();
+        } catch {
+            // ignore
+        }
+    }, []);
 
     // Call history (FR-75)
     const [callHistory, setCallHistory] = useState([]);
@@ -235,13 +261,16 @@ export function VideoCallProvider({ children }) {
         setIsAudioEnabled(true);
         setFacingMode("user");
         facingModeRef.current = "user";
+        setIsSpeakerOn(true);
+        isSpeakerOnRef.current = true;
+        resetNativeAudioRoute();
         chatIdRef.current = null;
         callAttemptIdRef.current += 1;
         setActiveCallChatId(null);
         isAcceptingCallRef.current = false;
         setAcceptingCall(false);
         setIncomingCall(null);
-    }, [stopTimers]);
+    }, [stopTimers, resetNativeAudioRoute]);
 
     // Ensure Socket.IO is connected (recovering if mobile browser paused WS during permission sheet)
     const ensureSocketReady = useCallback(() => {
@@ -503,6 +532,10 @@ export function VideoCallProvider({ children }) {
             setCallPartner(partnerMeta);
             setCallDuration(0);
             setCallStatus("calling");
+            const defaultSpeaker = normalizedType !== "voice";
+            isSpeakerOnRef.current = defaultSpeaker;
+            setIsSpeakerOn(defaultSpeaker);
+            applyNativeAudioRoute(defaultSpeaker);
 
             try {
                 // Acquire media immediately inside the user click handler so browser preserves user activation
@@ -543,7 +576,7 @@ export function VideoCallProvider({ children }) {
                 return false;
             }
         },
-        [ensureSocketReady, getMedia, checkMediaPermissions, cleanupCall]
+        [ensureSocketReady, getMedia, checkMediaPermissions, cleanupCall, applyNativeAudioRoute]
     );
 
     // -----------------------
@@ -606,6 +639,10 @@ export function VideoCallProvider({ children }) {
             });
             setCallDuration(0);
             setCallStatus("connecting");
+            const defaultSpeaker = type !== "voice";
+            isSpeakerOnRef.current = defaultSpeaker;
+            setIsSpeakerOn(defaultSpeaker);
+            applyNativeAudioRoute(defaultSpeaker);
 
             // 1. Acquire camera/mic permission while still on incoming call UI
             const stream = await getMedia(type);
@@ -672,7 +709,7 @@ export function VideoCallProvider({ children }) {
             chatIdRef.current = null;
             return false;
         }
-    }, [incomingCall, getMedia, ensureSocketReady, createPeer, checkMediaPermissions]);
+    }, [incomingCall, getMedia, ensureSocketReady, createPeer, checkMediaPermissions, applyNativeAudioRoute]);
 
     // Accept an incoming call triggered natively via FCM + CallKit (even on cold start)
     const acceptNativeCall = useCallback(
@@ -719,6 +756,10 @@ export function VideoCallProvider({ children }) {
                 });
                 setCallDuration(0);
                 setCallStatus("connecting");
+                const defaultSpeaker = resolvedType !== "voice";
+                isSpeakerOnRef.current = defaultSpeaker;
+                setIsSpeakerOn(defaultSpeaker);
+                applyNativeAudioRoute(defaultSpeaker);
 
                 const stream = await getMedia(resolvedType);
                 if (callAttemptIdRef.current !== attemptId || !chatIdRef.current) {
@@ -767,7 +808,7 @@ export function VideoCallProvider({ children }) {
                 return false;
             }
         },
-        [incomingCall, getMedia, ensureSocketReady, createPeer]
+        [incomingCall, getMedia, ensureSocketReady, createPeer, applyNativeAudioRoute]
     );
 
     const rejectNativeCall = useCallback(async ({ callId, chatId }) => {
@@ -1010,17 +1051,44 @@ export function VideoCallProvider({ children }) {
     // -----------------------
     // Switch Audio Output (Speaker / Earpiece, FR-69)
     // -----------------------
-    const toggleSpeakerMode = useCallback(() => {
-        setIsSpeakerOn((prev) => {
-            const next = !prev;
-            if (audioOutputDevices.length > 1) {
-                const idx = audioOutputDevices.findIndex((d) => d.deviceId === selectedAudioOutputId);
-                const nextDevice = audioOutputDevices[(idx + 1) % audioOutputDevices.length];
-                if (nextDevice) setSelectedAudioOutputId(nextDevice.deviceId);
+    useEffect(() => {
+        if (callStatus !== "active" || !isNativeAndroid()) return undefined;
+        // Re-apply desired route shortly after WebRTC initializes Android AudioManager
+        const t1 = setTimeout(() => applyNativeAudioRoute(isSpeakerOnRef.current), 400);
+        const t2 = setTimeout(() => applyNativeAudioRoute(isSpeakerOnRef.current), 1200);
+        return () => {
+            clearTimeout(t1);
+            clearTimeout(t2);
+        };
+    }, [callStatus, applyNativeAudioRoute]);
+
+    const toggleSpeakerMode = useCallback(async () => {
+        const next = !isSpeakerOnRef.current;
+        isSpeakerOnRef.current = next;
+        setIsSpeakerOn(next);
+
+        if (isNativeAndroid()) {
+            const actual = await applyNativeAudioRoute(next);
+            if (typeof actual === "boolean") {
+                isSpeakerOnRef.current = actual;
+                setIsSpeakerOn(actual);
             }
-            return next;
-        });
-    }, [audioOutputDevices, selectedAudioOutputId]);
+            return;
+        }
+
+        if (audioOutputDevices.length > 1) {
+            const idx = audioOutputDevices.findIndex((d) => d.deviceId === selectedAudioOutputId);
+            const nextDevice = audioOutputDevices[(idx + 1) % audioOutputDevices.length];
+            if (nextDevice) setSelectedAudioOutputId(nextDevice.deviceId);
+        } else {
+            const supportsSinkId =
+                typeof HTMLMediaElement !== "undefined" &&
+                typeof HTMLMediaElement.prototype.setSinkId === "function";
+            if (!supportsSinkId) {
+                setCallError("Browser controls speaker/earpiece routing on web. Install Android app or use phone audio panel.");
+            }
+        }
+    }, [audioOutputDevices, selectedAudioOutputId, applyNativeAudioRoute]);
 
     const selectAudioOutput = useCallback((deviceId) => {
         setSelectedAudioOutputId(deviceId);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
+import { Capacitor } from "@capacitor/core";
 import { useVideoCall } from "../context/useVideoCall";
 import { useDraggablePosition } from "../hooks/useDraggablePosition";
 import { useEnsureHomeBackEntry } from "../hooks/useMobileBack";
@@ -309,13 +310,15 @@ export default function VideoCallPage() {
                             type="button"
                             className={`call-control-btn ${!isSpeakerOn ? "control-off" : ""}`}
                             onClick={() => {
-                                if (audioOutputDevices.length > 1) {
+                                if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
+                                    toggleSpeakerMode();
+                                } else if (audioOutputDevices.length > 1) {
                                     setShowAudioMenu((prev) => !prev);
                                 } else {
                                     toggleSpeakerMode();
                                 }
                             }}
-                            title={isSpeakerOn ? "Speaker On (switch audio output)" : "Earpiece Mode"}
+                            title={isSpeakerOn ? "Speaker On (switch to earpiece)" : "Earpiece Mode (switch to speaker)"}
                             aria-label="Switch audio output"
                         >
                             <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
