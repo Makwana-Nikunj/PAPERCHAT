@@ -18,6 +18,7 @@ import {
     reportNativeEndCall,
     checkAndroidFullScreenIntent,
     openAndroidFullScreenIntentSettings,
+    setNativeCallSpeaker,
 } from "../services/nativeCallKit";
 
 const VideoCallContext = createContext(null);
@@ -123,8 +124,13 @@ export function VideoCallProvider({ children }) {
 
     const applyNativeAudioRoute = useCallback(async (speaker) => {
         if (!isNativeAndroid()) return null;
+        const desired = Boolean(speaker);
+        await setNativeCallSpeaker({
+            callId: activeNativeCallIdRef.current,
+            speaker: desired,
+        });
         try {
-            const res = await ChattlySettings.setAudioRoute({ speaker: Boolean(speaker) });
+            const res = await ChattlySettings.setAudioRoute({ speaker: desired });
             if (typeof res?.speakerOn === "boolean") {
                 return res.speakerOn;
             }
@@ -674,6 +680,8 @@ export function VideoCallProvider({ children }) {
             if (incomingCall.callId) {
                 activeNativeCallIdRef.current = incomingCall.callId;
                 reportNativeCallActive(incomingCall.callId);
+                const routeTarget = type === "video" ? true : isSpeakerOnRef.current;
+                setTimeout(() => applyNativeAudioRoute(routeTarget), 300);
             }
 
             setIncomingCall(null);
@@ -783,7 +791,11 @@ export function VideoCallProvider({ children }) {
                 sock.emit("join_chat", Number(chatId));
                 sock.emit("call_accepted", { chatId: Number(chatId) });
 
-                if (callId) reportNativeCallActive(callId);
+                if (callId) {
+                    reportNativeCallActive(callId);
+                    const routeTarget = resolvedType === "video" ? true : isSpeakerOnRef.current;
+                    setTimeout(() => applyNativeAudioRoute(routeTarget), 300);
+                }
 
                 setIncomingCall(null);
                 setCallActive(true);
@@ -1152,6 +1164,8 @@ export function VideoCallProvider({ children }) {
                     calleeName: "Friend",
                     hasVideo: callTypeRef.current === "video",
                 });
+                const routeTarget = callTypeRef.current === "video" ? true : isSpeakerOnRef.current;
+                setTimeout(() => applyNativeAudioRoute(routeTarget), 250);
             }
             setCallStatus((prev) => (prev === "calling" ? "ringing" : prev));
         };
@@ -1160,6 +1174,8 @@ export function VideoCallProvider({ children }) {
             if (isFromSelf(from)) return;
             if (activeNativeCallIdRef.current) {
                 reportNativeCallActive(activeNativeCallIdRef.current);
+                const routeTarget = callTypeRef.current === "video" ? true : isSpeakerOnRef.current;
+                setTimeout(() => applyNativeAudioRoute(routeTarget), 250);
             }
             initiateWebRTCRef.current();
         };
@@ -1301,7 +1317,7 @@ export function VideoCallProvider({ children }) {
             socket.off("call_ended", onCallEnded);
             socket.off("call_history_updated", onCallHistoryUpdated);
         };
-    }, [socket, cleanupCall, triggerIceRestart, loadCallHistory]);
+    }, [socket, cleanupCall, triggerIceRestart, loadCallHistory, applyNativeAudioRoute]);
 
     // Ringtone loop while incomingCall is ringing (FR-113)
     useEffect(() => {
@@ -1373,6 +1389,11 @@ export function VideoCallProvider({ children }) {
                 if (cancelled) return;
                 endCallRef.current?.();
             },
+            onAudioSessionActivated: () => {
+                if (cancelled) return;
+                const routeTarget = callTypeRef.current === "video" ? true : isSpeakerOnRef.current;
+                applyNativeAudioRoute(routeTarget);
+            },
         }).then(async () => {
             if (!cancelled && isNativeAndroid()) {
                 const allowed = await checkAndroidFullScreenIntent();
@@ -1384,7 +1405,7 @@ export function VideoCallProvider({ children }) {
             cancelled = true;
             teardownNativeCallKit();
         };
-    }, [isAuthenticated]);
+    }, [isAuthenticated, applyNativeAudioRoute]);
 
     const clearNativeCallNavigation = useCallback(() => setNativeCallNavigation(null), []);
     const refreshFullScreenIntent = useCallback(async () => {

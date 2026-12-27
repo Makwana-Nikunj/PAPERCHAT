@@ -8,7 +8,10 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import android.telecom.CallAudioState;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,12 +29,128 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import io.kreador.callkit.CallConnection;
+import io.kreador.callkit.CallConnectionService;
 import java.util.List;
 
 public class MainActivity extends BridgeActivity {
 
     @CapacitorPlugin(name = "ChattlySettings")
     public static class ChattlySettingsPlugin extends Plugin {
+        private final Handler mainHandler = new Handler(Looper.getMainLooper());
+        private volatile Boolean desiredSpeakerOn = null;
+        private long lastEnforceMs = 0L;
+        private int enforceRetries = 0;
+        private Object commListener = null;
+
+        private boolean applySpeakerRoute(AudioManager am, boolean speaker) {
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+
+            if (CallConnectionService.currentConnections != null && !CallConnectionService.currentConnections.isEmpty()) {
+                final int route = speaker
+                        ? CallAudioState.ROUTE_SPEAKER
+                        : CallAudioState.ROUTE_WIRED_OR_EARPIECE;
+                mainHandler.post(() -> {
+                    for (CallConnection conn : CallConnectionService.currentConnections.values()) {
+                        if (conn != null) {
+                            try {
+                                conn.setAudioRoute(route);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                });
+            }
+
+            boolean appliedSpeaker = speaker;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                List<AudioDeviceInfo> devices = am.getAvailableCommunicationDevices();
+                AudioDeviceInfo target = null;
+                if (speaker) {
+                    for (AudioDeviceInfo dev : devices) {
+                        if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                            target = dev;
+                            break;
+                        }
+                    }
+                } else {
+                    for (AudioDeviceInfo dev : devices) {
+                        int t = dev.getType();
+                        if (t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                                || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                                || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                                || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                                || t == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                            target = dev;
+                            break;
+                        }
+                    }
+                    if (target == null) {
+                        for (AudioDeviceInfo dev : devices) {
+                            if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                                target = dev;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (target != null) {
+                    am.setCommunicationDevice(target);
+                } else {
+                    am.clearCommunicationDevice();
+                }
+
+                // Always reinforce legacy flag as well for OEM HAL & Chromium AudioManagerAndroid sync
+                try {
+                    am.setSpeakerphoneOn(speaker);
+                } catch (Exception ignored) {
+                }
+
+                AudioDeviceInfo current = am.getCommunicationDevice();
+                if (current != null) {
+                    appliedSpeaker = current.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                } else {
+                    appliedSpeaker = am.isSpeakerphoneOn();
+                }
+            } else {
+                am.setSpeakerphoneOn(speaker);
+                appliedSpeaker = am.isSpeakerphoneOn();
+            }
+
+            return appliedSpeaker;
+        }
+
+        private void ensureCommDeviceListener(AudioManager am) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || commListener != null) {
+                return;
+            }
+            AudioManager.OnCommunicationDeviceChangedListener listener = (AudioDeviceInfo device) -> {
+                Boolean desired = desiredSpeakerOn;
+                if (desired == null) return;
+                boolean revertedToEarpiece =
+                        (device == null) || (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+                // Guard against Chromium/Telecom silently falling back to top earpiece during loudspeaker calls
+                if (Boolean.TRUE.equals(desired) && revertedToEarpiece) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastEnforceMs > 120 && enforceRetries < 8) {
+                        lastEnforceMs = now;
+                        enforceRetries += 1;
+                        mainHandler.postDelayed(() -> {
+                            if (Boolean.TRUE.equals(desiredSpeakerOn)) {
+                                applySpeakerRoute(am, true);
+                            }
+                        }, 60);
+                    }
+                }
+            };
+            try {
+                am.addOnCommunicationDeviceChangedListener(getContext().getMainExecutor(), listener);
+                commListener = listener;
+            } catch (Exception ignored) {
+            }
+        }
+
         @PluginMethod
         public void openNotificationSettings(PluginCall call) {
             String channelId = call.getString("channelId", "chattly_messages");
@@ -87,58 +206,10 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
             try {
-                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                boolean appliedSpeaker = speaker;
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    List<AudioDeviceInfo> devices = am.getAvailableCommunicationDevices();
-                    AudioDeviceInfo target = null;
-                    if (speaker) {
-                        for (AudioDeviceInfo dev : devices) {
-                            if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                                target = dev;
-                                break;
-                            }
-                        }
-                    } else {
-                        for (AudioDeviceInfo dev : devices) {
-                            int t = dev.getType();
-                            if (t == AudioDeviceInfo.TYPE_BLE_HEADSET
-                                    || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                                    || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
-                                    || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-                                    || t == AudioDeviceInfo.TYPE_USB_HEADSET) {
-                                target = dev;
-                                break;
-                            }
-                        }
-                        if (target == null) {
-                            for (AudioDeviceInfo dev : devices) {
-                                if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
-                                    target = dev;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    if (target != null) {
-                        boolean ok = am.setCommunicationDevice(target);
-                        if (!ok) {
-                            am.setSpeakerphoneOn(speaker);
-                        }
-                    } else {
-                        am.clearCommunicationDevice();
-                        am.setSpeakerphoneOn(speaker);
-                    }
-                    AudioDeviceInfo current = am.getCommunicationDevice();
-                    if (current != null) {
-                        appliedSpeaker = current.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
-                    }
-                } else {
-                    am.setSpeakerphoneOn(speaker);
-                    appliedSpeaker = am.isSpeakerphoneOn();
-                }
+                desiredSpeakerOn = speaker;
+                enforceRetries = 0;
+                ensureCommDeviceListener(am);
+                boolean appliedSpeaker = applySpeakerRoute(am, speaker);
 
                 if (getActivity() != null) {
                     getActivity().runOnUiThread(() ->
@@ -146,8 +217,18 @@ public class MainActivity extends BridgeActivity {
                     );
                 }
 
+                int currentType = -1;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    AudioDeviceInfo cur = am.getCommunicationDevice();
+                    if (cur != null) currentType = cur.getType();
+                }
+
                 JSObject res = new JSObject();
                 res.put("speakerOn", appliedSpeaker);
+                res.put("mode", am.getMode());
+                res.put("isSpeakerphoneOn", am.isSpeakerphoneOn());
+                res.put("deviceType", currentType);
+                res.put("telecomConnections", CallConnectionService.currentConnections.size());
                 call.resolve(res);
             } catch (Exception e) {
                 call.reject("Failed to switch audio route", e);
@@ -156,12 +237,20 @@ public class MainActivity extends BridgeActivity {
 
         @PluginMethod
         public void resetAudioRoute(PluginCall call) {
+            desiredSpeakerOn = null;
+            enforceRetries = 0;
             AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (am != null) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (commListener instanceof AudioManager.OnCommunicationDeviceChangedListener) {
+                            am.removeOnCommunicationDeviceChangedListener(
+                                    (AudioManager.OnCommunicationDeviceChangedListener) commListener
+                            );
+                        }
                         am.clearCommunicationDevice();
                     }
+                    commListener = null;
                     am.setSpeakerphoneOn(false);
                     am.setMode(AudioManager.MODE_NORMAL);
                 } catch (Exception ignored) {

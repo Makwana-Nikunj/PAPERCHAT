@@ -50,6 +50,7 @@ export async function initNativeCallKit({
     onAnswered,
     onRejected,
     onEnded,
+    onAudioSessionActivated,
 } = {}) {
     if (!isNativePlatform()) return { supported: false };
 
@@ -104,6 +105,9 @@ export async function initNativeCallKit({
                     ...data,
                     chatId: parseChatIdFromCallId(data?.callId),
                 });
+            }),
+            await CallKit.addListener("audioSessionActivated", () => {
+                onAudioSessionActivated?.();
             })
         );
 
@@ -229,5 +233,24 @@ export async function openAndroidFullScreenIntentSettings() {
         await CallKit.openFullScreenIntentSettings();
     } catch {
         // ignore
+    }
+}
+
+export async function setNativeCallSpeaker({ callId = null, speaker = true } = {}) {
+    if (!isNativeAndroid()) return;
+    const targetId = callId ? String(callId) : undefined;
+    try {
+        if (targetId) {
+            await CallKit.setAudioRoute({
+                callId: targetId,
+                route: speaker ? "Speaker" : "Phone",
+            }).catch(() => {});
+        }
+        await CallKit.setSpeaker({
+            ...(targetId ? { callId: targetId } : {}),
+            on: Boolean(speaker),
+        }).catch(() => {});
+    } catch {
+        // Ignore when no Telecom Connection exists
     }
 }
