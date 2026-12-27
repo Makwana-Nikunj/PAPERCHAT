@@ -81,9 +81,10 @@ export default function VideoCallPage() {
         }
     }, [remoteStream, isVoiceCall]);
 
-    // Apply selected audio output device via setSinkId (FR-69)
+    // Apply selected audio output device via setSinkId for voice calls (video calls always use loudspeaker)
     useEffect(() => {
-        const mediaEl = isVoiceCall ? remoteAudioRef.current : remoteVideoRef.current;
+        if (!isVoiceCall) return;
+        const mediaEl = remoteAudioRef.current;
         if (mediaEl && selectedAudioOutputId && typeof mediaEl.setSinkId === "function") {
             mediaEl.setSinkId(selectedAudioOutputId).catch((err) => {
                 console.warn("setSinkId failed:", err);
@@ -304,53 +305,55 @@ export default function VideoCallPage() {
             {/* Controls bar */}
             <div className="call-controls">
                 <div className="call-controls-inner flex-wrap justify-center relative">
-                    {/* Audio Output Switch (Speaker / Earpiece, FR-69) */}
-                    <div className="relative">
-                        <button
-                            type="button"
-                            className={`call-control-btn ${!isSpeakerOn ? "control-off" : ""}`}
-                            onClick={() => {
-                                if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
-                                    toggleSpeakerMode();
-                                } else if (audioOutputDevices.length > 1) {
-                                    setShowAudioMenu((prev) => !prev);
-                                } else {
-                                    toggleSpeakerMode();
-                                }
-                            }}
-                            title={isSpeakerOn ? "Speaker On (switch to earpiece)" : "Earpiece Mode (switch to speaker)"}
-                            aria-label="Switch audio output"
-                        >
-                            <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
-                                {isSpeakerOn ? "volume_up" : "hearing"}
-                            </span>
-                        </button>
+                    {/* Audio Output Switch — Voice Calls Only (Video calls always play on loudspeaker) */}
+                    {isVoiceCall && (
+                        <div className="relative">
+                            <button
+                                type="button"
+                                className={`call-control-btn ${!isSpeakerOn ? "control-off" : ""}`}
+                                onClick={() => {
+                                    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
+                                        toggleSpeakerMode();
+                                    } else if (audioOutputDevices.length > 1) {
+                                        setShowAudioMenu((prev) => !prev);
+                                    } else {
+                                        toggleSpeakerMode();
+                                    }
+                                }}
+                                title={isSpeakerOn ? "Speaker On (switch to earpiece)" : "Earpiece Mode (switch to speaker)"}
+                                aria-label="Switch audio output"
+                            >
+                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
+                                    {isSpeakerOn ? "volume_up" : "hearing"}
+                                </span>
+                            </button>
 
-                        {showAudioMenu && audioOutputDevices.length > 1 && (
-                            <div className="absolute bottom-16 left-0 w-56 rounded-lg bg-dark-surface-container border border-white/15 shadow-xl py-1 z-30">
-                                {audioOutputDevices.map((dev, idx) => (
-                                    <button
-                                        key={dev.deviceId}
-                                        type="button"
-                                        onClick={() => {
-                                            selectAudioOutput(dev.deviceId);
-                                            setShowAudioMenu(false);
-                                        }}
-                                        className={`w-full text-left px-3 py-2 text-xs font-label flex items-center justify-between cursor-pointer ${
-                                            selectedAudioOutputId === dev.deviceId
-                                                ? "text-whatsapp-bright bg-white/10"
-                                                : "text-white/90 hover:bg-white/5"
-                                        }`}
-                                    >
-                                        <span className="truncate">{dev.label || `Audio Output ${idx + 1}`}</span>
-                                        {selectedAudioOutputId === dev.deviceId && (
-                                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">check</span>
-                                        )}
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                    </div>
+                            {showAudioMenu && audioOutputDevices.length > 1 && (
+                                <div className="absolute bottom-16 left-0 w-56 rounded-lg bg-dark-surface-container border border-white/15 shadow-xl py-1 z-30">
+                                    {audioOutputDevices.map((dev, idx) => (
+                                        <button
+                                            key={dev.deviceId}
+                                            type="button"
+                                            onClick={() => {
+                                                selectAudioOutput(dev.deviceId);
+                                                setShowAudioMenu(false);
+                                            }}
+                                            className={`w-full text-left px-3 py-2 text-xs font-label flex items-center justify-between cursor-pointer ${
+                                                selectedAudioOutputId === dev.deviceId
+                                                    ? "text-whatsapp-bright bg-white/10"
+                                                    : "text-white/90 hover:bg-white/5"
+                                            }`}
+                                        >
+                                            <span className="truncate">{dev.label || `Audio Output ${idx + 1}`}</span>
+                                            {selectedAudioOutputId === dev.deviceId && (
+                                                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">check</span>
+                                            )}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* Toggle Microphone (FR-66) */}
                     <button

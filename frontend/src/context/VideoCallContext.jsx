@@ -1049,20 +1049,39 @@ export function VideoCallProvider({ children }) {
     }, [isVideoEnabled, refreshDevices]);
 
     // -----------------------
-    // Switch Audio Output (Speaker / Earpiece, FR-69)
+    // Switch Audio Output (Speaker / Earpiece for Voice Calls; Video Calls locked to Loudspeaker)
     // -----------------------
     useEffect(() => {
-        if (callStatus !== "active" || !isNativeAndroid()) return undefined;
-        // Re-apply desired route shortly after WebRTC initializes Android AudioManager
-        const t1 = setTimeout(() => applyNativeAudioRoute(isSpeakerOnRef.current), 400);
-        const t2 = setTimeout(() => applyNativeAudioRoute(isSpeakerOnRef.current), 1200);
+        if (!isNativeAndroid()) return undefined;
+        if (callStatus !== "connecting" && callStatus !== "active") return undefined;
+
+        const targetSpeaker = callTypeRef.current === "video" ? true : isSpeakerOnRef.current;
+        if (callTypeRef.current === "video") {
+            isSpeakerOnRef.current = true;
+            setIsSpeakerOn(true);
+        }
+
+        // Enforce route immediately and after WebRTC/Chromium AudioManager finishes initializing playback
+        applyNativeAudioRoute(targetSpeaker);
+        const t1 = setTimeout(() => applyNativeAudioRoute(callTypeRef.current === "video" ? true : isSpeakerOnRef.current), 400);
+        const t2 = setTimeout(() => applyNativeAudioRoute(callTypeRef.current === "video" ? true : isSpeakerOnRef.current), 1200);
+        const t3 = setTimeout(() => applyNativeAudioRoute(callTypeRef.current === "video" ? true : isSpeakerOnRef.current), 2400);
         return () => {
             clearTimeout(t1);
             clearTimeout(t2);
+            clearTimeout(t3);
         };
-    }, [callStatus, applyNativeAudioRoute]);
+    }, [callStatus, remoteStream, callType, applyNativeAudioRoute]);
 
     const toggleSpeakerMode = useCallback(async () => {
+        // Video calls always remain on loudspeaker
+        if (callTypeRef.current === "video") {
+            isSpeakerOnRef.current = true;
+            setIsSpeakerOn(true);
+            await applyNativeAudioRoute(true);
+            return;
+        }
+
         const next = !isSpeakerOnRef.current;
         isSpeakerOnRef.current = next;
         setIsSpeakerOn(next);
