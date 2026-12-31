@@ -1,3 +1,5 @@
+import { parseUTC } from "./messageFormat";
+
 // IndexedDB local cache for Chattly chats, messages, incremental sync cursors, and offline outbox.
 // Self-heals closed connections, handles QuotaExceededError by pruning old history, and never throws.
 
@@ -121,11 +123,17 @@ function stripMetaKeys(row) {
 
 function sortMessagesChrono(rows) {
     return [...rows].sort((a, b) => {
-        const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
-        const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+        const ta = a.created_at ? parseUTC(a.created_at).getTime() : 0;
+        const tb = b.created_at ? parseUTC(b.created_at).getTime() : 0;
         if (ta !== tb) return ta - tb;
         return Number(a.id) - Number(b.id);
     });
+}
+
+function toTimestampMs(val) {
+    if (!val) return 0;
+    const ms = parseUTC(val).getTime();
+    return Number.isFinite(ms) ? ms : 0;
 }
 
 async function pruneOldMessages(db, userId, keepTotal = 600) {
@@ -236,14 +244,19 @@ export async function upsertLocalMessages(
 
             let maxId = 0;
             let maxUpdated = updatedSince || null;
+            let maxUpdatedMs = toTimestampMs(maxUpdated);
 
             for (const m of messages || []) {
                 if (!m?.id || m.pending) continue;
                 const numId = Number(m.id);
                 if (!Number.isFinite(numId)) continue;
                 if (numId > maxId) maxId = numId;
-                if (m.updated_at && (!maxUpdated || m.updated_at > maxUpdated)) {
-                    maxUpdated = m.updated_at;
+                if (m.updated_at) {
+                    const ms = toTimestampMs(m.updated_at);
+                    if (ms > maxUpdatedMs) {
+                        maxUpdatedMs = ms;
+                        maxUpdated = new Date(ms).toISOString();
+                    }
                 }
                 msgStore.put({
                     ...m,
@@ -256,7 +269,11 @@ export async function upsertLocalMessages(
             if (advanceCursor || replaceChat) {
                 const existingMeta = replaceChat ? null : await reqPromise(metaStore.get(`${uid}:${cid}`));
                 const nextLastId = Math.max(Number(existingMeta?.lastMessageId || 0), maxId);
-                const nextUpdatedSince = maxUpdated || existingMeta?.updatedSince || new Date().toISOString();
+                const existingUpdatedMs = toTimestampMs(existingMeta?.updatedSince);
+                const nextUpdatedSince =
+                    maxUpdatedMs >= existingUpdatedMs && maxUpdated
+                        ? maxUpdated
+                        : existingMeta?.updatedSince || new Date().toISOString();
 
                 metaStore.put({
                     cacheKey: `${uid}:${cid}`,

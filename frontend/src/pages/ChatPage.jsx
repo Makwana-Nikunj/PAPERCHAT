@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useChat } from "../context/ChatContext";
 import { useVideoCall } from "../context/useVideoCall";
@@ -10,7 +10,7 @@ export default function ChatPage() {
     useEnsureHomeBackEntry();
     const { chatId } = useParams();
     const location = useLocation();
-    const { chats, loadMessages, markChatRead } = useChat();
+    const { chats, switchChat } = useChat();
     const {
         incomingCall,
         setIncomingCall,
@@ -23,8 +23,13 @@ export default function ChatPage() {
         acceptingCall,
     } = useVideoCall();
 
-    const chat = chats.find((c) => c.id === parseInt(chatId)) || location.state?.chat || {
-        id: parseInt(chatId),
+    const parsedChatId = Number(chatId);
+    const matchedChat = useMemo(
+        () => chats.find((c) => Number(c.id) === parsedChatId) || null,
+        [chats, parsedChatId]
+    );
+    const chat = matchedChat || location.state?.chat || {
+        id: parsedChatId,
         partner_name: "Friend",
     };
     const partnerName = chat?.partner_name || "Friend";
@@ -32,12 +37,16 @@ export default function ChatPage() {
 
     const getInitial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
 
+    // Use switchChat so activeChat, activeChatRef, join_chat, real-time messages, and read receipts all work on /chat/:chatId
     useEffect(() => {
-        if (chatId) {
-            const id = parseInt(chatId);
-            loadMessages(id).then(() => markChatRead(id));
-        }
-    }, [chatId, loadMessages, markChatRead]);
+        if (!Number.isInteger(parsedChatId) || parsedChatId <= 0) return;
+        const target = matchedChat || location.state?.chat || {
+            id: parsedChatId,
+            partner_name: "Friend",
+        };
+        switchChat(target);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [parsedChatId, switchChat]);
 
     useEffect(() => {
         if (incomingCall && !incomingCall.callerName) {

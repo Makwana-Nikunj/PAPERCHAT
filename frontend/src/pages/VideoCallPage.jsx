@@ -47,12 +47,22 @@ export default function VideoCallPage() {
     const remoteAudioRef = useRef(null);
     const [isBrowserPiP, setIsBrowserPiP] = useState(false);
     const [showAudioMenu, setShowAudioMenu] = useState(false);
+    const [showControls, setShowControls] = useState(true);
     const {
         ref: localBoxRef,
         isDragging: isLocalDragging,
         style: localDragStyle,
         dragProps: localDragProps,
     } = useDraggablePosition({ margin: 12 });
+
+    // Only allow hiding controls on active video calls; keep visible for voice calls & connecting/reconnecting states
+    const canToggleControls = !isVoiceCall && callStatus === "active";
+    const controlsVisible = !canToggleControls || showControls;
+
+    const handleScreenTap = () => {
+        if (!canToggleControls) return;
+        setShowControls((prev) => !prev);
+    };
 
     // Attach local stream
     useEffect(() => {
@@ -181,50 +191,76 @@ export default function VideoCallPage() {
             {/* Hidden audio element for voice calls */}
             {isVoiceCall && <audio ref={remoteAudioRef} autoPlay playsInline />}
 
-            {/* Top Status & Connection Quality Bar (FR-70, FR-71, FR-74, FR-76) */}
-            <div className="absolute top-0 left-0 right-0 z-20 p-gutter-md md:p-gutter-lg flex items-center justify-between gap-gutter-sm bg-gradient-to-b from-black/70 to-transparent">
-                <div className="flex items-center gap-gutter-sm">
-                    <button
-                        type="button"
-                        onClick={handleMinimizeToInAppPiP}
-                        title="Minimize call (Picture-in-Picture)"
-                        aria-label="Minimize call"
-                        className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
-                    >
-                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                            picture_in_picture_alt
-                        </span>
-                    </button>
-                    <div className="flex flex-col">
-                        <span className="font-headline text-title-lg text-white leading-tight">{partnerName}</span>
-                        <span className="font-mono text-label-md text-white/80">
-                            {isVoiceCall ? "Voice call · " : "Video call · "}
-                            {renderStatusLabel()}
-                        </span>
-                    </div>
+            {/* Top Bar: Minimize | Name & Live Timer | Connection Quality */}
+            <div
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute top-0 left-0 right-0 z-20 px-4 pt-4 pb-8 grid grid-cols-[auto_1fr_auto] items-start gap-3 bg-gradient-to-b from-black/60 via-black/25 to-transparent transition-all duration-200 ease-out ${
+                    controlsVisible ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-4 pointer-events-none"
+                }`}
+            >
+                <button
+                    type="button"
+                    onClick={handleMinimizeToInAppPiP}
+                    title="Minimize call (Picture-in-Picture)"
+                    aria-label="Minimize call"
+                    className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-[#181f22]/80 hover:bg-[#181f22] text-white transition-colors cursor-pointer shrink-0"
+                >
+                    <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                        close_fullscreen
+                    </span>
+                </button>
+
+                <div className="flex flex-col items-center text-center min-w-0 pt-0.5">
+                    <span className="font-headline text-title-lg text-white leading-tight truncate max-w-full drop-shadow-sm">
+                        {partnerName}
+                    </span>
+                    <span className="font-mono text-label-md text-white/90 tabular-nums drop-shadow-sm">
+                        {isVoiceCall ? "Voice · " : ""}
+                        {renderStatusLabel()}
+                    </span>
                 </div>
 
-                {/* Connection Quality Pill (FR-74) */}
+                {/* Right slot: compact connection quality pill (preserves FR-74 without crowding name) */}
                 {callStatus === "active" || callStatus === "reconnecting" ? (
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur-md border border-white/15">
+                    <div
+                        title={`${connectionQuality.label}${connectionQuality.rttMs !== null ? ` · ${connectionQuality.rttMs}ms` : ""}`}
+                        className="inline-flex items-center gap-1 px-2.5 h-11 rounded-full bg-[#181f22]/80 text-white shrink-0"
+                    >
                         <span className={`material-symbols-outlined text-[18px] ${qualityColor}`} aria-hidden="true">
                             {connectionQuality.level === 1 ? "signal_cellular_1_bar" : "signal_cellular_alt"}
                         </span>
-                        <span className="font-label text-label-sm text-white">
-                            {connectionQuality.label}
-                            {connectionQuality.rttMs !== null ? ` · ${connectionQuality.rttMs}ms` : ""}
-                        </span>
+                        {connectionQuality.rttMs !== null && (
+                            <span className="font-mono text-[11px] text-white/90 hidden sm:inline">
+                                {connectionQuality.rttMs}ms
+                            </span>
+                        )}
                     </div>
-                ) : null}
+                ) : (
+                    <div className="w-11 h-11 shrink-0" aria-hidden="true" />
+                )}
             </div>
 
-            {/* Remote Video or Voice Call Waiting/Active Avatar */}
+            {/* Call Error Banner */}
             {callError && (
-                <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-black/75 text-white border border-white/20 font-label text-label-sm shadow-lg max-w-[90vw] truncate">
+                <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-black/75 text-white border border-white/20 font-label text-label-sm shadow-lg max-w-[90vw] truncate">
                     {callError}
                 </div>
             )}
-            <div className="call-remote-container">
+
+            {/* Full-screen Remote Video — tap anywhere to toggle controls */}
+            <div
+                className="call-remote-container"
+                onClick={handleScreenTap}
+                role={canToggleControls ? "button" : undefined}
+                tabIndex={canToggleControls ? 0 : undefined}
+                aria-label={canToggleControls ? (controlsVisible ? "Hide call controls" : "Show call controls") : undefined}
+                onKeyDown={(e) => {
+                    if (canToggleControls && (e.key === "Enter" || e.key === " ")) {
+                        e.preventDefault();
+                        handleScreenTap();
+                    }
+                }}
+            >
                 {!isVoiceCall && remoteStream ? (
                     <video
                         ref={remoteVideoRef}
@@ -260,7 +296,7 @@ export default function VideoCallPage() {
                 )}
             </div>
 
-            {/* Local Video — Draggable In-page PiP (for Video Calls) */}
+            {/* Local Video — Draggable Self-View (expands when controls visible, shrinks to corner when hidden) */}
             {!isVoiceCall && (
                 <div
                     ref={localBoxRef}
@@ -269,10 +305,14 @@ export default function VideoCallPage() {
                         zIndex: isLocalDragging ? 30 : 15,
                     }}
                     {...localDragProps}
-                    title="Hold and drag to move"
-                    className={`call-local-container ${!isVideoEnabled ? "video-off" : ""} ${
-                        isLocalDragging ? "is-dragging" : ""
-                    }`}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        handleScreenTap();
+                    }}
+                    title="Tap to toggle controls · Drag to move"
+                    className={`call-local-container ${!controlsVisible ? "is-compact" : ""} ${
+                        !isVideoEnabled ? "video-off" : ""
+                    } ${isLocalDragging ? "is-dragging" : ""}`}
                 >
                     {localStream ? (
                         <>
@@ -286,7 +326,7 @@ export default function VideoCallPage() {
                             />
                             {!isVideoEnabled && (
                                 <div className="call-local-off-overlay">
-                                    <span className="material-symbols-outlined text-[32px] text-white/80" aria-hidden="true">
+                                    <span className="material-symbols-outlined text-[28px] text-white/80" aria-hidden="true">
                                         videocam_off
                                     </span>
                                 </div>
@@ -297,18 +337,45 @@ export default function VideoCallPage() {
                             <span>You</span>
                         </div>
                     )}
+
+                    {/* Flip Camera overlay button (visible when controls are shown) */}
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            switchCamera();
+                        }}
+                        title={`Switch camera (${facingMode === "user" ? "Front" : "Rear"})`}
+                        aria-label="Switch front and rear camera"
+                        className={`absolute top-2.5 right-2.5 inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#181f22]/75 hover:bg-[#181f22] text-white shadow-md transition-opacity duration-200 cursor-pointer ${
+                            controlsVisible ? "opacity-100" : "opacity-0 pointer-events-none"
+                        }`}
+                    >
+                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                            flip_camera_ios
+                        </span>
+                    </button>
                 </div>
             )}
 
-            {/* Controls bar */}
-            <div className="call-controls">
-                <div className="call-controls-inner flex-wrap justify-center relative">
-                    {/* Audio Output Switch — Voice Calls Only (Video calls always play on loudspeaker) */}
+            {/* Bottom Floating Control Pill */}
+            <div
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute bottom-0 left-0 right-0 z-20 px-4 pb-5 pt-6 flex justify-center transition-all duration-200 ease-out ${
+                    controlsVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6 pointer-events-none"
+                }`}
+            >
+                <div className="flex items-center justify-center gap-3 px-3.5 py-2.5 rounded-full bg-[#181f22]/90 border border-white/10 shadow-2xl relative">
+                    {/* Audio Output Switch — Voice Calls Only */}
                     {isVoiceCall && (
                         <div className="relative">
                             <button
                                 type="button"
-                                className={`call-control-btn ${!isSpeakerOn ? "control-off" : ""}`}
+                                className={`inline-flex items-center justify-center w-12 h-12 rounded-full transition-colors cursor-pointer ${
+                                    isSpeakerOn
+                                        ? "bg-white text-[#111b21] hover:bg-white/90"
+                                        : "bg-white/15 text-white hover:bg-white/25"
+                                }`}
                                 onClick={() => {
                                     if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
                                         toggleSpeakerMode();
@@ -353,10 +420,52 @@ export default function VideoCallPage() {
                         </div>
                     )}
 
-                    {/* Toggle Microphone (FR-66) */}
+                    {/* Video-only: Browser PiP toggle */}
+                    {!isVoiceCall && (
+                        <button
+                            type="button"
+                            className={`inline-flex items-center justify-center w-12 h-12 rounded-full transition-colors cursor-pointer ${
+                                isBrowserPiP
+                                    ? "bg-whatsapp-bright text-[#111b21]"
+                                    : "bg-white/15 text-white hover:bg-white/25"
+                            }`}
+                            onClick={handleToggleBrowserPiP}
+                            title="Picture-in-Picture"
+                            aria-label="Toggle Picture-in-Picture"
+                        >
+                            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                                picture_in_picture_alt
+                            </span>
+                        </button>
+                    )}
+
+                    {/* Video-only: Camera On/Off */}
+                    {!isVoiceCall && (
+                        <button
+                            type="button"
+                            className={`inline-flex items-center justify-center w-12 h-12 rounded-full transition-colors cursor-pointer ${
+                                isVideoEnabled
+                                    ? "bg-white text-[#111b21] hover:bg-white/90"
+                                    : "bg-white/15 text-white hover:bg-white/25"
+                            }`}
+                            onClick={toggleVideo}
+                            title={isVideoEnabled ? "Turn off camera" : "Turn on camera"}
+                            aria-label={isVideoEnabled ? "Turn off camera" : "Turn on camera"}
+                        >
+                            <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
+                                {isVideoEnabled ? "videocam" : "videocam_off"}
+                            </span>
+                        </button>
+                    )}
+
+                    {/* Toggle Microphone */}
                     <button
                         type="button"
-                        className={`call-control-btn ${!isAudioEnabled ? "control-off" : ""}`}
+                        className={`inline-flex items-center justify-center w-12 h-12 rounded-full transition-colors cursor-pointer ${
+                            isAudioEnabled
+                                ? "bg-white text-[#111b21] hover:bg-white/90"
+                                : "bg-white/15 text-white hover:bg-white/25"
+                        }`}
                         onClick={toggleAudio}
                         title={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
                         aria-label={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
@@ -366,51 +475,10 @@ export default function VideoCallPage() {
                         </span>
                     </button>
 
-                    {/* Video-only controls: Camera On/Off (FR-67), Switch Front/Rear Camera (FR-68), Browser PiP (FR-76) */}
-                    {!isVoiceCall && (
-                        <>
-                            <button
-                                type="button"
-                                className={`call-control-btn ${!isVideoEnabled ? "control-off" : ""}`}
-                                onClick={toggleVideo}
-                                title={isVideoEnabled ? "Turn off camera" : "Turn on camera"}
-                                aria-label={isVideoEnabled ? "Turn off camera" : "Turn on camera"}
-                            >
-                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
-                                    {isVideoEnabled ? "videocam" : "videocam_off"}
-                                </span>
-                            </button>
-
-                            <button
-                                type="button"
-                                className="call-control-btn"
-                                onClick={switchCamera}
-                                title={`Switch camera (${facingMode === "user" ? "Front" : "Rear"})`}
-                                aria-label="Switch front and rear camera"
-                            >
-                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
-                                    flip_camera_ios
-                                </span>
-                            </button>
-
-                            <button
-                                type="button"
-                                className={`call-control-btn ${isBrowserPiP ? "bg-whatsapp-bright text-light-on-surface" : ""}`}
-                                onClick={handleToggleBrowserPiP}
-                                title="Picture-in-Picture"
-                                aria-label="Toggle Picture-in-Picture"
-                            >
-                                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
-                                    picture_in_picture_alt
-                                </span>
-                            </button>
-                        </>
-                    )}
-
-                    {/* End Call (FR-63) */}
+                    {/* End Call */}
                     <button
                         type="button"
-                        className="call-control-btn control-end"
+                        className="inline-flex items-center justify-center w-14 h-12 rounded-full bg-[#E53935] hover:bg-[#d32f2f] text-white transition-colors cursor-pointer"
                         onClick={handleEndCall}
                         title="End call"
                         aria-label="End call"

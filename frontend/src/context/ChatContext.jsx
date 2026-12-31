@@ -14,6 +14,7 @@ import {
     getOutboxMessages,
     removeOutboxMessage,
 } from "../utils/localMessageStore";
+import { parseUTC } from "../utils/messageFormat";
 import { useAuth } from "./AuthContext";
 import { useNotifications } from "./NotificationContext";
 
@@ -27,6 +28,8 @@ export function ChatProvider({ children }) {
     const [messages, setMessages] = useState([]);
     const [requests, setRequests] = useState([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
+    const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
+    const [hasMoreOlderMap, setHasMoreOlderMap] = useState({});
     const [onlineUsers, setOnlineUsers] = useState(() => new Set());
     const [lastSeenMap, setLastSeenMap] = useState({});
     const [typingUsers, setTypingUsers] = useState({});
@@ -45,6 +48,13 @@ export function ChatProvider({ children }) {
     const syncRetryTimerRef = useRef(null);
     const syncRetryCountRef = useRef(0);
     const flushOutboxInFlightRef = useRef(false);
+    const loadSeqRef = useRef(0);
+    const loadingOlderRef = useRef(false);
+    const messagesRef = useRef([]);
+
+    useEffect(() => {
+        messagesRef.current = messages;
+    }, [messages]);
 
     useEffect(() => {
         activeChatRef.current = activeChat;
@@ -132,9 +142,26 @@ export function ChatProvider({ children }) {
         []
     );
 
+    const sortCombinedMessages = useCallback((list) => {
+        return list.sort((a, b) => {
+            const ta = a.created_at ? parseUTC(a.created_at).getTime() : 0;
+            const tb = b.created_at ? parseUTC(b.created_at).getTime() : 0;
+            if (ta !== tb) return ta - tb;
+            const aPending = Boolean(a.pending);
+            const bPending = Boolean(b.pending);
+            if (aPending !== bPending) return aPending ? 1 : -1;
+            return Number(a.id) - Number(b.id);
+        });
+    }, []);
+
     const loadMessages = useCallback(async (chatId, { forceSync = false } = {}) => {
         const cid = Number(chatId);
-        const uid = userRef.current?.id;
+        if (!Number.isInteger(cid) || cid <= 0) return;
+
+        const uid = user?.id ?? userRef.current?.id;
+        const seq = ++loadSeqRef.current;
+        const isCurrentRequest = () =>
+            loadSeqRef.current === seq && Number(activeChatRef.current?.id) === cid;
 
         // 1. Hydrate immediately from phone/browser IndexedDB (< 5ms, works offline) + queued outbox
         const [{ messages: cachedMsgs, syncMeta }, outboxItems] = await Promise.all([
@@ -144,67 +171,135 @@ export function ChatProvider({ children }) {
         const pendingMsgs = (outboxItems || []).map((item) => mapOutboxRowToMessage(item, uid));
         const hydrated = [...cachedMsgs, ...pendingMsgs];
 
-        if (hydrated.length > 0 && Number(activeChatRef.current?.id) === cid) {
+        if (!isCurrentRequest()) return;
+
+        if (hydrated.length > 0) {
             setMessages(hydrated);
             setLoadingMessages(false);
-        } else if (hydrated.length === 0) {
+            setHasMoreOlderMap((prev) =>
+                Object.prototype.hasOwnProperty.call(prev, cid)
+                    ? prev
+                    : { ...prev, [cid]: cachedMsgs.length >= 50 }
+            );
+        } else {
             setLoadingMessages(true);
         }
 
         // 2. If this chat is already synced in the current live Socket.IO session, skip redundant DB query
         if (!forceSync && syncedChatsRef.current.has(cid) && socketRef.current?.connected && cachedMsgs.length > 0) {
+            setLoadingMessages(false);
             return;
         }
 
         try {
             if (syncMeta?.lastMessageId > 0 && cachedMsgs.length > 0) {
-                const qs = `afterId=${syncMeta.lastMessageId}&updatedSince=${encodeURIComponent(syncMeta.updatedSince || "")}`;
-                const res = await api.get(`/messages/${cid}?${qs}`);
-                const delta = res.data || {};
-                const changedMsgs = delta.messages || [];
-                const removedIds = delta.removedIds || [];
+                let curAfterId = Number(syncMeta.lastMessageId);
+                let curUpdatedSince = syncMeta.updatedSince || "";
+                const allChanged = [];
+                const allRemovedSet = new Set();
+                let finalServerTime = null;
+                let keepPulling = true;
+                let pages = 0;
 
-                if (changedMsgs.length > 0) {
-                    await upsertLocalMessages(uid, cid, changedMsgs, { updatedSince: delta.serverTime });
-                } else if (delta.serverTime) {
-                    await upsertLocalMessages(uid, cid, [], { updatedSince: delta.serverTime });
-                }
-                if (removedIds.length > 0) {
-                    await removeLocalMessages(uid, removedIds);
+                while (keepPulling && pages < 10) {
+                    const qs = `afterId=${curAfterId}&updatedSince=${encodeURIComponent(curUpdatedSince)}`;
+                    const res = await api.get(`/messages/${cid}?${qs}`);
+                    if (!isCurrentRequest()) return;
+
+                    const delta = res.data || {};
+                    const pageMsgs = delta.messages || [];
+                    const pageRemoved = delta.removedIds || [];
+                    const pagination = delta.pagination || {};
+                    const hasMoreNew = Boolean(pagination.hasMoreNew);
+                    const hasMoreUpdates = Boolean(pagination.hasMoreUpdates);
+
+                    if (pageMsgs.length > 0) allChanged.push(...pageMsgs);
+                    pageRemoved.forEach((id) => allRemovedSet.add(Number(id)));
+
+                    if (pageMsgs.length > 0 && !hasMoreUpdates) {
+                        await upsertLocalMessages(uid, cid, pageMsgs, { updatedSince: delta.serverTime });
+                    } else if (pageMsgs.length > 0) {
+                        await upsertLocalMessages(uid, cid, pageMsgs, { advanceCursor: false });
+                    } else if (delta.serverTime && !hasMoreUpdates) {
+                        await upsertLocalMessages(uid, cid, [], { updatedSince: delta.serverTime });
+                    }
+                    if (pageRemoved.length > 0) {
+                        await removeLocalMessages(uid, pageRemoved);
+                    }
+
+                    finalServerTime = delta.serverTime || finalServerTime;
+                    if (hasMoreNew && Number(pagination.nextAfterId) > curAfterId) {
+                        curAfterId = Number(pagination.nextAfterId);
+                    }
+                    if (hasMoreUpdates && delta.serverTime) {
+                        curUpdatedSince = delta.serverTime;
+                    }
+                    keepPulling = hasMoreNew || hasMoreUpdates;
+                    pages += 1;
                 }
 
-                if (Number(activeChatRef.current?.id) === cid) {
-                    const mergedMap = new Map(cachedMsgs.map((m) => [Number(m.id), m]));
-                    removedIds.forEach((id) => mergedMap.delete(Number(id)));
-                    changedMsgs.forEach((m) => mergedMap.set(Number(m.id), m));
-                    const merged = Array.from(mergedMap.values()).sort((a, b) => {
-                        const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
-                        const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
-                        return ta !== tb ? ta - tb : Number(a.id) - Number(b.id);
-                    });
+                if (finalServerTime && !keepPulling) {
+                    await upsertLocalMessages(uid, cid, [], { updatedSince: finalServerTime });
+                }
+
+                if (isCurrentRequest()) {
                     const latestOutbox = (await getOutboxMessages(uid, cid)).map((it) => mapOutboxRowToMessage(it, uid));
-                    setMessages([...merged, ...latestOutbox]);
+                    if (allChanged.length === 0 && allRemovedSet.size === 0 && latestOutbox.length === 0 && cachedMsgs.length > 0) {
+                        // Nothing changed on server; skip unnecessary re-render
+                    } else {
+                        // Merge into live `prev` state so real-time socket events arriving mid-fetch are never overwritten
+                        setMessages((prev) => {
+                            const base = prev.length > 0 && prev.every((m) => Number(m.chat_id) === cid) ? prev : cachedMsgs;
+                            const mergedMap = new Map();
+                            base.forEach((m) => {
+                                if (!m.pending) mergedMap.set(Number(m.id), m);
+                            });
+                            allRemovedSet.forEach((id) => mergedMap.delete(id));
+                            allChanged.forEach((m) => mergedMap.set(Number(m.id), m));
+                            const merged = sortCombinedMessages(Array.from(mergedMap.values()));
+                            return [...merged, ...latestOutbox];
+                        });
+                    }
                 }
             } else {
                 const res = await api.get(`/messages/${cid}`);
+                if (!isCurrentRequest()) return;
+
                 const data = res.data;
                 const fetched = data?.messages ?? data ?? [];
+                const hasMoreOlder = Boolean(data?.pagination?.hasMore);
+
                 await upsertLocalMessages(uid, cid, fetched, {
                     updatedSince: data?.serverTime || new Date().toISOString(),
                     replaceChat: true,
                 });
-                if (Number(activeChatRef.current?.id) === cid) {
+
+                if (isCurrentRequest()) {
+                    setHasMoreOlderMap((prev) => ({ ...prev, [cid]: hasMoreOlder }));
                     const latestOutbox = (await getOutboxMessages(uid, cid)).map((it) => mapOutboxRowToMessage(it, uid));
-                    setMessages([...fetched, ...latestOutbox]);
+                    setMessages((prev) => {
+                        const mergedMap = new Map();
+                        fetched.forEach((m) => mergedMap.set(Number(m.id), m));
+                        // Keep any live socket message that arrived while initial fetch was in flight
+                        prev.forEach((m) => {
+                            if (!m.pending && Number(m.chat_id) === cid && !mergedMap.has(Number(m.id))) {
+                                mergedMap.set(Number(m.id), m);
+                            }
+                        });
+                        const merged = sortCombinedMessages(Array.from(mergedMap.values()));
+                        return [...merged, ...latestOutbox];
+                    });
                 }
             }
+
             syncedChatsRef.current.add(cid);
             syncRetryCountRef.current = 0;
             clearSyncRetryTimer();
             setSyncError(null);
         } catch (err) {
             console.error("Failed to load messages:", err);
-            if (hydrated.length === 0 && Number(activeChatRef.current?.id) === cid) {
+            if (!isCurrentRequest()) return;
+            if (hydrated.length === 0) {
                 setMessages([]);
             }
             if (typeof navigator === "undefined" || navigator.onLine !== false) {
@@ -222,9 +317,61 @@ export function ChatProvider({ children }) {
                 }
             }
         } finally {
-            setLoadingMessages(false);
+            if (isCurrentRequest()) {
+                setLoadingMessages(false);
+            }
         }
-    }, [clearSyncRetryTimer, mapOutboxRowToMessage]);
+    }, [user?.id, clearSyncRetryTimer, mapOutboxRowToMessage, sortCombinedMessages]);
+
+    const loadOlderMessagesFromServer = useCallback(async (chatId) => {
+        const cid = Number(chatId);
+        const uid = user?.id ?? userRef.current?.id;
+        if (!Number.isInteger(cid) || cid <= 0 || loadingOlderRef.current) return 0;
+
+        const currentMsgs = messagesRef.current.filter(
+            (m) => !m.pending && Number(m.chat_id) === cid && Number.isFinite(Number(m.id))
+        );
+        if (currentMsgs.length === 0) return 0;
+
+        const oldestId = currentMsgs.reduce((min, m) => Math.min(min, Number(m.id)), Number(currentMsgs[0].id));
+        if (!Number.isFinite(oldestId) || oldestId <= 1) {
+            setHasMoreOlderMap((prev) => ({ ...prev, [cid]: false }));
+            return 0;
+        }
+
+        loadingOlderRef.current = true;
+        setLoadingOlderMessages(true);
+        try {
+            const res = await api.get(`/messages/${cid}?before=${oldestId}&limit=50`);
+            const data = res.data;
+            const older = data?.messages ?? [];
+            const hasMore = Boolean(data?.pagination?.hasMore);
+
+            if (older.length > 0 && uid) {
+                await upsertLocalMessages(uid, cid, older, { advanceCursor: false });
+            }
+
+            setHasMoreOlderMap((prev) => ({ ...prev, [cid]: hasMore }));
+
+            if (older.length > 0 && Number(activeChatRef.current?.id) === cid) {
+                setMessages((prev) => {
+                    const existingIds = new Set(prev.map((m) => Number(m.id)));
+                    const fresh = older.filter((m) => !existingIds.has(Number(m.id)));
+                    if (fresh.length === 0) return prev;
+                    const nonPending = prev.filter((m) => !m.pending);
+                    const pending = prev.filter((m) => m.pending);
+                    return [...sortCombinedMessages([...fresh, ...nonPending]), ...pending];
+                });
+            }
+            return older.length;
+        } catch (err) {
+            console.error("Failed to load older messages:", err);
+            return 0;
+        } finally {
+            loadingOlderRef.current = false;
+            setLoadingOlderMessages(false);
+        }
+    }, [user?.id, sortCombinedMessages]);
 
     const flushOutbox = useCallback(async (sock) => {
         const uid = userRef.current?.id;
@@ -341,7 +488,7 @@ export function ChatProvider({ children }) {
 
             if (isActive) {
                 setMessages((prev) => {
-                    if (prev.some((m) => m.id === message.id)) return prev;
+                    if (prev.some((m) => Number(m.id) === Number(message.id))) return prev;
                     if (isOwn) {
                         const pendingIdx = prev.findIndex(
                             (m) =>
@@ -704,24 +851,46 @@ export function ChatProvider({ children }) {
         if (sock) {
             sock.emit("mark_read", { chatId });
         }
-        setChats((prev) =>
-            prev.map((c) => (Number(c.id) === Number(chatId) ? { ...c, unread_count: 0 } : c))
-        );
+        setChats((prev) => {
+            let changed = false;
+            const next = prev.map((c) => {
+                if (Number(c.id) === Number(chatId) && Number(c.unread_count || 0) !== 0) {
+                    changed = true;
+                    return { ...c, unread_count: 0 };
+                }
+                return c;
+            });
+            return changed ? next : prev;
+        });
         clearDeliveredNativeNotifications();
     }, []);
 
     const switchChat = useCallback(
         async (chat) => {
+            const prevId = Number(activeChatRef.current?.id || 0);
+            const nextId = Number(chat?.id || 0);
+
+            // Sync ref immediately so fast IndexedDB reads inside loadMessages never see stale activeChatRef
+            activeChatRef.current = chat;
             setActiveChat(chat);
+
             if (chat?.id) {
+                if (prevId !== nextId) {
+                    setMessages([]);
+                    setLoadingMessages(true);
+                }
                 const sock = socketRef.current || getSocket();
                 if (sock) {
                     sock.emit("join_chat", chat.id);
                 }
                 await loadMessages(chat.id);
-                markChatRead(chat.id);
+                if (Number(activeChatRef.current?.id) === nextId) {
+                    markChatRead(chat.id);
+                }
             } else {
+                loadSeqRef.current += 1;
                 setMessages([]);
+                setLoadingMessages(false);
             }
         },
         [loadMessages, markChatRead]
@@ -993,6 +1162,8 @@ export function ChatProvider({ children }) {
             messages,
             requests,
             loadingMessages,
+            loadingOlderMessages,
+            hasMoreOlderMap,
             onlineUsers,
             typingUsers,
             socketConnected,
@@ -1016,6 +1187,7 @@ export function ChatProvider({ children }) {
             muteChat,
             unmuteChat,
             loadMessages,
+            loadOlderMessagesFromServer,
             loadChats,
             loadRequests,
             sendRequest,
@@ -1031,6 +1203,8 @@ export function ChatProvider({ children }) {
             messages,
             requests,
             loadingMessages,
+            loadingOlderMessages,
+            hasMoreOlderMap,
             onlineUsers,
             typingUsers,
             socketConnected,
@@ -1054,6 +1228,7 @@ export function ChatProvider({ children }) {
             muteChat,
             unmuteChat,
             loadMessages,
+            loadOlderMessagesFromServer,
             loadChats,
             loadRequests,
             sendRequest,

@@ -35,6 +35,9 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         chats,
         messages,
         loadingMessages,
+        loadingOlderMessages,
+        hasMoreOlderMap,
+        loadOlderMessagesFromServer,
         typingUsers,
         connectionStatus,
         syncError,
@@ -90,6 +93,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const swipeGestureRef = useRef(null);
     const suppressSwipeClickRef = useRef(false);
     const prevScrollHeightRef = useRef(null);
+    const prevVisibleLenRef = useRef(0);
     const prevMessagesLenRef = useRef(0);
     const initialScrolledChatRef = useRef(null);
     const loadingOlderRef = useRef(false);
@@ -129,6 +133,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         ? pinnedMessages[pinnedIndex % pinnedMessages.length]
         : null;
 
+    const hasMoreOlderOnServer = Boolean(hasMoreOlderMap?.[Number(chat?.id)]);
     const hiddenCount = Math.max(0, messages.length - visibleCount);
     const visibleMessages = useMemo(
         () => (hiddenCount > 0 ? messages.slice(hiddenCount) : messages),
@@ -149,6 +154,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         setSwipeReply(null);
         setVisibleCount(INITIAL_VISIBLE);
         prevScrollHeightRef.current = null;
+        prevVisibleLenRef.current = 0;
         prevMessagesLenRef.current = 0;
         initialScrolledChatRef.current = null;
         loadingOlderRef.current = false;
@@ -156,17 +162,18 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         messageRefs.current = {};
     }, [chat?.id]);
 
-    // Preserve scroll position when prepending older messages
+    // Preserve scroll position only after visibleMessages actually expands (safe for both local window & server pagination)
     useLayoutEffect(() => {
         const el = messagesContainerRef.current;
         if (!el || prevScrollHeightRef.current === null) return;
+        if (visibleMessages.length <= prevVisibleLenRef.current) return;
         const delta = el.scrollHeight - prevScrollHeightRef.current;
         if (delta > 0) {
             el.scrollTop += delta;
         }
         prevScrollHeightRef.current = null;
         loadingOlderRef.current = false;
-    }, [visibleCount]);
+    }, [visibleMessages.length]);
 
     // Scroll inner message list: instant on chat open, smooth only for new message when near bottom or own
     useEffect(() => {
@@ -181,7 +188,10 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
 
         if (prevScrollHeightRef.current !== null || loadingOlderRef.current) return;
 
-        if (messages.length > 0 && initialScrolledChatRef.current !== chat?.id) {
+        // Only lock initial scroll once messages actually belong to this chat
+        const belongsToChat =
+            messages.length > 0 && Number(messages[0]?.chat_id) === Number(chat?.id);
+        if (belongsToChat && initialScrolledChatRef.current !== chat?.id) {
             initialScrolledChatRef.current = chat?.id;
             el.scrollTop = el.scrollHeight;
             return;
@@ -259,22 +269,40 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         };
     }, [chat?.id]);
 
-    const loadOlderMessages = useCallback(() => {
+    const loadOlderMessages = useCallback(async () => {
         const el = messagesContainerRef.current;
         if (!el || loadingOlderRef.current) return;
-        if (messagesRef.current.length <= visibleCount) return;
-        loadingOlderRef.current = true;
-        prevScrollHeightRef.current = el.scrollHeight;
-        setVisibleCount((prev) => Math.min(messagesRef.current.length, prev + LOAD_MORE_STEP));
-    }, [visibleCount]);
+
+        if (messagesRef.current.length > visibleCount) {
+            loadingOlderRef.current = true;
+            prevScrollHeightRef.current = el.scrollHeight;
+            prevVisibleLenRef.current = visibleMessages.length;
+            setVisibleCount((prev) => Math.min(messagesRef.current.length, prev + LOAD_MORE_STEP));
+            return;
+        }
+
+        if (hasMoreOlderOnServer && chat?.id) {
+            loadingOlderRef.current = true;
+            prevScrollHeightRef.current = el.scrollHeight;
+            prevVisibleLenRef.current = visibleMessages.length;
+            const added = await loadOlderMessagesFromServer(chat.id);
+            if (added > 0) {
+                setVisibleCount((prev) => prev + added);
+            } else {
+                prevScrollHeightRef.current = null;
+                loadingOlderRef.current = false;
+            }
+        }
+    }, [visibleCount, visibleMessages.length, hasMoreOlderOnServer, chat?.id, loadOlderMessagesFromServer]);
 
     const handleContainerScroll = useCallback(() => {
         const el = messagesContainerRef.current;
-        if (!el || loadingOlderRef.current) return;
-        if (el.scrollTop < 100 && messagesRef.current.length > visibleCount) {
+        if (!el || loadingMessages || loadingOlderRef.current) return;
+        if (initialScrolledChatRef.current !== chat?.id) return;
+        if (el.scrollTop < 100 && (messagesRef.current.length > visibleCount || hasMoreOlderOnServer)) {
             loadOlderMessages();
         }
-    }, [visibleCount, loadOlderMessages]);
+    }, [loadingMessages, chat?.id, visibleCount, hasMoreOlderOnServer, loadOlderMessages]);
 
     const showToast = useCallback((msg) => {
         setToast(msg);
@@ -898,14 +926,19 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
                     </div>
                 ) : (
                     <>
-                        {hiddenCount > 0 && (
+                        {(hiddenCount > 0 || hasMoreOlderOnServer) && (
                             <div className="flex justify-center py-1 shrink-0">
                                 <button
                                     type="button"
+                                    disabled={loadingOlderMessages}
                                     onClick={loadOlderMessages}
-                                    className="px-3.5 py-1 rounded-full bg-light-surface-container-lowest/90 hover:bg-light-surface-container-lowest text-light-primary border border-light-outline-variant/60 font-label text-label-sm shadow-xs cursor-pointer transition-colors"
+                                    className="px-3.5 py-1 rounded-full bg-light-surface-container-lowest/90 hover:bg-light-surface-container-lowest text-light-primary border border-light-outline-variant/60 font-label text-label-sm shadow-xs cursor-pointer transition-colors disabled:opacity-60"
                                 >
-                                    Load older messages ({hiddenCount})
+                                    {loadingOlderMessages
+                                        ? "Loading older messages..."
+                                        : hiddenCount > 0
+                                          ? `Load older messages (${hiddenCount})`
+                                          : "Load older messages"}
                                 </button>
                             </div>
                         )}

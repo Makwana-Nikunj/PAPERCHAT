@@ -344,38 +344,53 @@ body,
 
 .call-local-container {
     position: absolute;
-    top: 76px;
+    bottom: 108px;
     right: 16px;
-    width: 132px;
-    height: 184px;
+    width: 148px;
+    height: 212px;
     border-radius: 16px;
-    border: 2px solid rgba(255, 255, 255, 0.25);
+    border: 1.5px solid rgba(255, 255, 255, 0.2);
     overflow: hidden;
     z-index: 15;
     background: #1C211F;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    transition: width 240ms ease, height 240ms ease, bottom 240ms ease, right 240ms ease, border-color 0.2s ease, box-shadow 0.2s ease;
     touch-action: none;
     user-select: none;
     cursor: grab;
 }
 
+.call-local-container.is-compact {
+    bottom: 20px;
+    right: 16px;
+    width: 80px;
+    height: 114px;
+    border-radius: 12px;
+}
+
 @media (min-width: 768px) {
     .call-local-container {
-        top: 84px;
-        right: 20px;
-        width: 160px;
-        height: 220px;
+        bottom: 116px;
+        right: 24px;
+        width: 168px;
+        height: 236px;
+    }
+
+    .call-local-container.is-compact {
+        bottom: 24px;
+        right: 24px;
+        width: 96px;
+        height: 136px;
     }
 }
 
 .call-local-container:hover,
 .call-local-container.is-dragging {
-    border-color: #25D366;
-    transform: scale(1.03);
+    border-color: rgba(255, 255, 255, 0.55);
 }
 
 .call-local-container.is-dragging {
+    transition: none;
     cursor: grabbing;
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
 }
