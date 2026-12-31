@@ -36,6 +36,7 @@ const MessageComposer = forwardRef(function MessageComposer(
 
     const inputRef = useRef(null);
     const fileInputRef = useRef(null);
+    const cameraInputRef = useRef(null);
     const typingTimeoutRef = useRef(null);
     const isTypingRef = useRef(false);
     const stagedFilesRef = useRef(stagedFiles);
@@ -277,6 +278,8 @@ const MessageComposer = forwardRef(function MessageComposer(
         }
     };
 
+    const hasContent = Boolean(input.trim() || stagedFiles.length > 0);
+
     const handleInsertEmoji = (emoji) => {
         const inputEl = inputRef.current;
         if (!inputEl) {
@@ -287,9 +290,16 @@ const MessageComposer = forwardRef(function MessageComposer(
         const end = inputEl.selectionEnd ?? input.length;
         const nextVal = input.slice(0, start) + emoji + input.slice(end);
         setInput(nextVal);
-        if (chatId && !isTypingRef.current) {
-            isTypingRef.current = true;
-            onEmitTyping(chatId, true);
+        if (chatId) {
+            if (!isTypingRef.current) {
+                isTypingRef.current = true;
+                onEmitTyping(chatId, true);
+            }
+            if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+            typingTimeoutRef.current = setTimeout(() => {
+                isTypingRef.current = false;
+                onEmitTyping(chatId, false);
+            }, 2000);
         }
         requestAnimationFrame(() => {
             inputEl.focus();
@@ -447,6 +457,14 @@ const MessageComposer = forwardRef(function MessageComposer(
                         onChange={handleFilesSelected}
                         hidden
                     />
+                    <input
+                        ref={cameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handleFilesSelected}
+                        hidden
+                    />
 
                     {showEmojiPicker && (
                         <div className="absolute bottom-full left-2 sm:left-4 mb-2 z-40" onClick={(e) => e.stopPropagation()}>
@@ -454,20 +472,8 @@ const MessageComposer = forwardRef(function MessageComposer(
                         </div>
                     )}
 
-                    <div className="flex-1 min-w-0 flex items-center gap-1 px-2 py-1 rounded-full bg-light-surface-container-lowest shadow-sm border border-light-outline-variant/40 focus-within:border-light-primary focus-within:ring-2 focus-within:ring-light-primary/20 transition-colors">
-                        <button
-                            type="button"
-                            aria-label="Attach images, videos, or audio"
-                            title="Attach media (multiple supported)"
-                            onClick={() => {
-                                setShowEmojiPicker(false);
-                                fileInputRef.current?.click();
-                            }}
-                            className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low transition-colors shrink-0 cursor-pointer"
-                        >
-                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">attach_file</span>
-                        </button>
-
+                    {/* WhatsApp-style pill: [Sticker/Emoji] [Message] [Paperclip] [Camera] */}
+                    <div className="flex-1 min-w-0 flex items-center gap-0.5 px-1.5 min-h-[46px] rounded-full bg-light-surface-container-lowest shadow-sm border border-light-outline-variant/40 focus-within:border-light-primary/60 transition-colors">
                         <button
                             type="button"
                             aria-label="Insert emoji"
@@ -482,48 +488,107 @@ const MessageComposer = forwardRef(function MessageComposer(
                                     : "text-light-on-surface-variant hover:bg-light-surface-container-low"
                             }`}
                         >
-                            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">sentiment_satisfied</span>
+                            {/* Sticker-smile icon matching WhatsApp composer */}
+                            <svg
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.9"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                className="w-[22px] h-[22px]"
+                                aria-hidden="true"
+                            >
+                                <path d="M12.5 21H9a6 6 0 0 1-6-6V9a6 6 0 0 1 6-6h6a6 6 0 0 1 6 6v3.5a2.5 2.5 0 0 1-.73 1.77l-6 6A2.5 2.5 0 0 1 12.5 21Z" />
+                                <path d="M14 20.8V16a2 2 0 0 1 2-2h4.8" />
+                                <circle cx="9.2" cy="9.5" r="1" fill="currentColor" stroke="none" />
+                                <circle cx="14.8" cy="9.5" r="1" fill="currentColor" stroke="none" />
+                                <path d="M8.5 13.5c.8 1.3 2 2 3.5 2" />
+                            </svg>
                         </button>
 
                         <label className="flex-1 min-w-0">
-                            <span className="sr-only">Type a message</span>
+                            <span className="sr-only">Message</span>
                             <input
                                 ref={inputRef}
                                 type="text"
-                                placeholder={stagedFiles.length > 0 ? "Add a caption..." : "Type a message"}
+                                placeholder={stagedFiles.length > 0 ? "Add a caption..." : "Message"}
                                 value={input}
                                 onChange={handleInputChange}
                                 onFocus={() => {
                                     setShowEmojiPicker(false);
                                     onFocusScrollToBottom?.();
                                 }}
-                                className="w-full py-1 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-[16px] md:text-body-md"
+                                className="w-full py-2 px-1 bg-transparent text-light-on-surface placeholder:text-light-on-surface-variant/70 border-0 focus:ring-0 focus:outline-none font-body text-[16px]"
                             />
                         </label>
 
-                        {input.trim() || stagedFiles.length > 0 ? (
-                            <button
-                                type="submit"
-                                aria-label="Send message"
-                                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-primary text-light-on-primary shadow-xs hover:bg-light-primary-container transition-colors shrink-0 cursor-pointer"
+                        <button
+                            type="button"
+                            aria-label="Attach images, videos, or audio"
+                            title="Attach media (multiple supported)"
+                            onClick={() => {
+                                setShowEmojiPicker(false);
+                                fileInputRef.current?.click();
+                            }}
+                            className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low transition-colors shrink-0 cursor-pointer"
+                        >
+                            {/* Vertical paperclip matching WhatsApp composer */}
+                            <svg
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.9"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                className="w-[21px] h-[21px]"
+                                aria-hidden="true"
                             >
-                                <span className="material-symbols-outlined text-[19px]" aria-hidden="true">send</span>
-                            </button>
-                        ) : (
+                                <path d="M16.5 6.5v9a4.5 4.5 0 0 1-9 0V6a3 3 0 0 1 6 0v9a1.5 1.5 0 0 1-3 0V7" />
+                            </svg>
+                        </button>
+
+                        {!hasContent && (
                             <button
                                 type="button"
-                                aria-label="Record voice message"
-                                title="Record voice message"
+                                aria-label="Take a photo"
+                                title="Camera"
                                 onClick={() => {
                                     setShowEmojiPicker(false);
-                                    startRecording();
+                                    cameraInputRef.current?.click();
                                 }}
-                                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-primary transition-colors shrink-0 cursor-pointer"
+                                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low transition-colors shrink-0 cursor-pointer"
                             >
-                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">mic</span>
+                                <span className="material-symbols-outlined text-[22px]" aria-hidden="true">photo_camera</span>
                             </button>
                         )}
                     </div>
+
+                    {/* Separate circular Mic / Send action button (keyed so DOM nodes never reuse stale type/handlers) */}
+                    {hasContent ? (
+                        <button
+                            key="send-btn"
+                            type="submit"
+                            aria-label="Send message"
+                            className="inline-flex items-center justify-center w-[46px] h-[46px] rounded-full bg-whatsapp-bright hover:brightness-95 text-[#0B141A] shadow-sm transition-all shrink-0 cursor-pointer"
+                        >
+                            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">send</span>
+                        </button>
+                    ) : (
+                        <button
+                            key="mic-btn"
+                            type="button"
+                            aria-label="Record voice message"
+                            title="Record voice message"
+                            onClick={() => {
+                                setShowEmojiPicker(false);
+                                startRecording();
+                            }}
+                            className="inline-flex items-center justify-center w-[46px] h-[46px] rounded-full bg-whatsapp-bright hover:brightness-95 text-[#0B141A] shadow-sm transition-all shrink-0 cursor-pointer"
+                        >
+                            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">mic</span>
+                        </button>
+                    )}
                 </form>
             )}
         </>
