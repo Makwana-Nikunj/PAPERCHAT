@@ -479,12 +479,25 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         if (!attachment?.url) return;
         setDownloadProgressMap((prev) => ({ ...prev, [attachment.id]: 0 }));
         try {
-            await downloadMediaWithProgress(attachment.url, attachment.file_name || "chattly-media", (pct) => {
-                setDownloadProgressMap((prev) => ({ ...prev, [attachment.id]: pct }));
-            });
-            showToast("Download complete");
+            const result = await downloadMediaWithProgress(
+                attachment.url,
+                attachment.file_name || "chattly-media",
+                (pct) => {
+                    setDownloadProgressMap((prev) => ({ ...prev, [attachment.id]: pct }));
+                },
+                attachment.mime_type || ""
+            );
+            if (result?.native && !result?.external) {
+                showToast(`Downloading to ${result.folder || "Downloads/Chattly"}...`);
+            } else if (!result?.external) {
+                showToast("Download complete");
+            }
         } catch {
-            window.open(attachment.url, "_blank", "noopener,noreferrer");
+            if (typeof window !== "undefined" && !window.Capacitor?.isNativePlatform?.()) {
+                window.open(attachment.url, "_blank", "noopener,noreferrer");
+            } else {
+                showToast("Download failed — please try again");
+            }
         } finally {
             setTimeout(() => {
                 setDownloadProgressMap((prev) => {

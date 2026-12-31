@@ -1,13 +1,17 @@
 package com.chattly.app;
 
+import android.Manifest;
+import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -15,9 +19,12 @@ import android.telecom.CallAudioState;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
+import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -173,6 +180,119 @@ public class MainActivity extends BridgeActivity {
             call.resolve();
         }
 
+        private String cleanMimeType(String rawMime, String url) {
+            String mime = rawMime != null ? rawMime.split(";")[0].trim().toLowerCase() : "";
+            if (mime.isEmpty() || "application/octet-stream".equals(mime)) {
+                String ext = MimeTypeMap.getFileExtensionFromUrl(url);
+                if (ext != null && !ext.isEmpty()) {
+                    String guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase());
+                    if (guessed != null && !guessed.isEmpty()) {
+                        mime = guessed;
+                    }
+                }
+            }
+            return mime;
+        }
+
+        private String sanitizeFileName(String rawName, String url, String mimeType) {
+            String name = rawName != null ? rawName.trim() : "";
+            if (name.isEmpty()) {
+                name = URLUtil.guessFileName(url, null, mimeType);
+            }
+            // Strip illegal filesystem characters so DownloadManager never fails
+            name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_").trim();
+            if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+                name = "chattly-media-" + System.currentTimeMillis();
+            }
+            // Ensure proper extension so Gallery / Audio / Video players open the file
+            if (!name.contains(".")) {
+                String ext = null;
+                if (mimeType != null && !mimeType.isEmpty()) {
+                    ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
+                }
+                if (ext == null || ext.isEmpty()) {
+                    ext = MimeTypeMap.getFileExtensionFromUrl(url);
+                }
+                if (ext != null && !ext.isEmpty()) {
+                    name = name + "." + ext.toLowerCase();
+                }
+            }
+            return name;
+        }
+
+        private long enqueueDownload(Context ctx, String url, String rawFileName, String rawMime) {
+            String mimeType = cleanMimeType(rawMime, url);
+            String safeName = sanitizeFileName(rawFileName, url, mimeType);
+
+            DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) {
+                throw new IllegalStateException("DownloadManager unavailable");
+            }
+
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.setTitle(safeName);
+            req.setDescription("Downloading from Chattly");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setAllowedOverMetered(true);
+            req.setAllowedOverRoaming(true);
+
+            if (!mimeType.isEmpty()) {
+                req.setMimeType(mimeType);
+            }
+
+            boolean canUsePublicDownloads = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    || ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            == PackageManager.PERMISSION_GRANTED;
+
+            if (canUsePublicDownloads) {
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Chattly/" + safeName);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    req.allowScanningByMediaScanner();
+                }
+            } else {
+                req.setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, "Chattly/" + safeName);
+            }
+
+            return dm.enqueue(req);
+        }
+
+        @PluginMethod
+        public void downloadMedia(PluginCall call) {
+            String rawUrl = call.getString("url");
+            String fileName = call.getString("fileName", "chattly-media");
+            String mimeType = call.getString("mimeType", "");
+
+            if (rawUrl == null || rawUrl.trim().isEmpty()) {
+                call.reject("URL is required");
+                return;
+            }
+            try {
+                String trimmedUrl = rawUrl.trim();
+                Uri uri = Uri.parse(trimmedUrl);
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                    call.reject("Only http and https URLs are supported");
+                    return;
+                }
+
+                String cleanedMime = cleanMimeType(mimeType, trimmedUrl);
+                String safeName = sanitizeFileName(fileName, trimmedUrl, cleanedMime);
+                long downloadId = enqueueDownload(getContext(), trimmedUrl, safeName, cleanedMime);
+
+                boolean isPublic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        || ContextCompat.checkSelfPermission(getContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                == PackageManager.PERMISSION_GRANTED;
+
+                JSObject res = new JSObject();
+                res.put("downloadId", downloadId);
+                res.put("fileName", safeName);
+                res.put("folder", isPublic ? "Downloads/Chattly" : "App Downloads/Chattly");
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Failed to start download", e);
+            }
+        }
+
         @PluginMethod
         public void openExternalUrl(PluginCall call) {
             String rawUrl = call.getString("url");
@@ -317,6 +437,41 @@ public class MainActivity extends BridgeActivity {
             });
 
             ViewCompat.requestApplyInsets(content);
+        }
+
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+                if (url == null || url.startsWith("blob:") || url.startsWith("data:")) {
+                    return;
+                }
+                try {
+                    Uri parsed = Uri.parse(url);
+                    String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase() : "";
+                    if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                        return;
+                    }
+                    String guessedName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                    DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        DownloadManager.Request req = new DownloadManager.Request(parsed);
+                        String cleanMime = mimeType != null ? mimeType.split(";")[0].trim() : "";
+                        req.setTitle(guessedName);
+                        req.setDescription("Downloading from Chattly");
+                        req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                        if (!cleanMime.isEmpty()) req.setMimeType(cleanMime);
+                        boolean canPublic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                || ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                        == PackageManager.PERMISSION_GRANTED;
+                        if (canPublic) {
+                            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Chattly/" + guessedName);
+                        } else {
+                            req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "Chattly/" + guessedName);
+                        }
+                        dm.enqueue(req);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
         }
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

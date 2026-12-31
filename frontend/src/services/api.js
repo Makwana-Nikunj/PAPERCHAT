@@ -1,3 +1,7 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
+const ChattlySettings = registerPlugin("ChattlySettings");
+
 const DEFAULT_API_URL = import.meta.env.PROD
     ? "https://chattly-ytdr.onrender.com/api"
     : "http://localhost:3000/api";
@@ -202,9 +206,30 @@ async function uploadChatMedia(chatId, formData, { onProgress, signal } = {}) {
 }
 
 /**
- * Download media with streaming byte progress (FR-53 & FR-56).
+ * Download media with native Android DownloadManager in APK (saves directly to Downloads/Chattly),
+ * or streaming byte progress + <a download> on web (FR-53 & FR-56).
  */
-async function downloadMediaWithProgress(url, fileName, onProgress) {
+async function downloadMediaWithProgress(url, fileName, onProgress, mimeType = "") {
+    if (!url) throw new Error("Download URL is missing");
+
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
+        if (typeof onProgress === "function") onProgress(50);
+        try {
+            const res = await ChattlySettings.downloadMedia({
+                url,
+                fileName: fileName || "chattly-media",
+                mimeType: mimeType || "",
+            });
+            if (typeof onProgress === "function") onProgress(100);
+            return { native: true, ...(res || {}) };
+        } catch (err) {
+            console.warn("Native DownloadManager failed, opening external browser:", err);
+            await ChattlySettings.openExternalUrl({ url });
+            if (typeof onProgress === "function") onProgress(100);
+            return { native: true, external: true };
+        }
+    }
+
     const res = await fetch(url);
     if (!res.ok) throw new Error(`Download failed (${res.status})`);
 
@@ -239,6 +264,7 @@ async function downloadMediaWithProgress(url, fileName, onProgress) {
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    return { native: false };
 }
 
 export { api, getAccessToken, setAccessToken, getRefreshToken, setRefreshToken, uploadChatMedia, downloadMediaWithProgress };
