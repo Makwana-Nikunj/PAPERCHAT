@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, memo } from "react";
 
 function formatDuration(sec) {
     if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -136,7 +136,7 @@ function VoiceAudioPlayer({ attachment, isOwn, downloadProgress, onDownload }) {
     );
 }
 
-export function MessageAttachments({
+export const MessageAttachments = memo(function MessageAttachments({
     attachments = [],
     isOwn,
     onOpenLightbox,
@@ -286,7 +286,7 @@ export function MessageAttachments({
             })}
         </div>
     );
-}
+});
 
 export function MediaLightbox({ item, onClose, onDownload, downloadProgress }) {
     if (!item) return null;

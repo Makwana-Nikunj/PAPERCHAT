@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState, useCallback } from "react";
+import { createContext, useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { registerPlugin } from "@capacitor/core";
 import { getSocket } from "../services/socket";
 import { api } from "../services/api";
@@ -22,7 +22,8 @@ import {
 } from "../services/nativeCallKit";
 
 const VideoCallContext = createContext(null);
-export { VideoCallContext };
+const VideoCallMetricsContext = createContext(null);
+export { VideoCallContext, VideoCallMetricsContext };
 
 const ChattlySettings = registerPlugin("ChattlySettings");
 
@@ -86,7 +87,6 @@ export function VideoCallProvider({ children }) {
     const callTypeRef = useRef("video");
     const facingModeRef = useRef("user");
     const switchingCameraRef = useRef(false);
-    const durationIntervalRef = useRef(null);
     const statsIntervalRef = useRef(null);
     const isInitiatorRef = useRef(false);
 
@@ -98,7 +98,7 @@ export function VideoCallProvider({ children }) {
     const [callStatus, setCallStatus] = useState("idle"); // idle | calling | ringing | connecting | active | reconnecting
     const [callType, setCallType] = useState("video"); // voice | video
     const [callPartner, setCallPartner] = useState(null); // { name, avatar }
-    const [callDuration, setCallDuration] = useState(0);
+    const [callStartedAt, setCallStartedAt] = useState(null);
     const [connectionQuality, setConnectionQuality] = useState({ label: "Good", level: 3, rttMs: null });
     const [missedCallNotice, setMissedCallNotice] = useState(null);
     const [callError, setCallError] = useState(null);
@@ -213,17 +213,10 @@ export function VideoCallProvider({ children }) {
     }, []);
 
     const startDurationTimer = useCallback(() => {
-        if (durationIntervalRef.current) return;
-        durationIntervalRef.current = setInterval(() => {
-            setCallDuration((prev) => prev + 1);
-        }, 1000);
+        setCallStartedAt((prev) => prev ?? Date.now());
     }, []);
 
     const stopTimers = useCallback(() => {
-        if (durationIntervalRef.current) {
-            clearInterval(durationIntervalRef.current);
-            durationIntervalRef.current = null;
-        }
         if (statsIntervalRef.current) {
             clearInterval(statsIntervalRef.current);
             statsIntervalRef.current = null;
@@ -261,7 +254,7 @@ export function VideoCallProvider({ children }) {
         setRemoteStream(null);
         setCallActive(false);
         setCallStatus("idle");
-        setCallDuration(0);
+        setCallStartedAt(null);
         setConnectionQuality({ label: "Good", level: 3, rttMs: null });
         setIsVideoEnabled(true);
         setIsAudioEnabled(true);
@@ -431,7 +424,11 @@ export function VideoCallProvider({ children }) {
                 } else if ((rttMs !== null && rttMs > 80) || lossRatio > 0.01) {
                     quality = { label: "Good", level: 3, rttMs };
                 }
-                setConnectionQuality(quality);
+                setConnectionQuality((prev) =>
+                    prev.label === quality.label && prev.level === quality.level && prev.rttMs === quality.rttMs
+                        ? prev
+                        : quality
+                );
             } catch {
                 // ignore stats errors
             }
@@ -536,7 +533,7 @@ export function VideoCallProvider({ children }) {
             callTypeRef.current = normalizedType;
             setCallType(normalizedType);
             setCallPartner(partnerMeta);
-            setCallDuration(0);
+            setCallStartedAt(null);
             setCallStatus("calling");
             const defaultSpeaker = normalizedType !== "voice";
             isSpeakerOnRef.current = defaultSpeaker;
@@ -643,7 +640,7 @@ export function VideoCallProvider({ children }) {
                 name: incomingCall.callerName || "Friend",
                 avatar: incomingCall.callerAvatar || null,
             });
-            setCallDuration(0);
+            setCallStartedAt(null);
             setCallStatus("connecting");
             const defaultSpeaker = type !== "voice";
             isSpeakerOnRef.current = defaultSpeaker;
@@ -762,7 +759,7 @@ export function VideoCallProvider({ children }) {
                     name: callerName || incomingCall?.callerName || "Friend",
                     avatar: incomingCall?.callerAvatar || null,
                 });
-                setCallDuration(0);
+                setCallStartedAt(null);
                 setCallStatus("connecting");
                 const defaultSpeaker = resolvedType !== "voice";
                 isSpeakerOnRef.current = defaultSpeaker;
@@ -1415,56 +1412,105 @@ export function VideoCallProvider({ children }) {
     }, []);
     const openFullScreenSettings = useCallback(() => openAndroidFullScreenIntentSettings(), []);
 
+    const metricsValue = useMemo(
+        () => ({ connectionQuality }),
+        [connectionQuality]
+    );
+
+    const contextValue = useMemo(
+        () => ({
+            incomingCall,
+            setIncomingCall,
+            localStream,
+            remoteStream,
+            callActive,
+            callStatus,
+            callType,
+            callPartner,
+            callStartedAt,
+            missedCallNotice,
+            setMissedCallNotice,
+            callError,
+            setCallError,
+            mediaPermissionHelp,
+            setMediaPermissionHelp,
+            acceptingCall,
+            activeCallChatId,
+            nativeCallNavigation,
+            clearNativeCallNavigation,
+            fcmRegistered,
+            fullScreenIntentAllowed,
+            refreshFullScreenIntent,
+            openFullScreenSettings,
+            isVideoEnabled,
+            isAudioEnabled,
+            facingMode,
+            hasMultipleCameras,
+            audioOutputDevices,
+            selectedAudioOutputId,
+            isSpeakerOn,
+            callHistory,
+            loadingHistory,
+            loadCallHistory,
+            deleteCallLog,
+            startCall,
+            acceptCall,
+            rejectCall,
+            endCall,
+            toggleVideo,
+            toggleAudio,
+            switchCamera,
+            toggleSpeakerMode,
+            selectAudioOutput,
+        }),
+        [
+            incomingCall,
+            localStream,
+            remoteStream,
+            callActive,
+            callStatus,
+            callType,
+            callPartner,
+            callStartedAt,
+            missedCallNotice,
+            callError,
+            mediaPermissionHelp,
+            acceptingCall,
+            activeCallChatId,
+            nativeCallNavigation,
+            clearNativeCallNavigation,
+            fcmRegistered,
+            fullScreenIntentAllowed,
+            refreshFullScreenIntent,
+            openFullScreenSettings,
+            isVideoEnabled,
+            isAudioEnabled,
+            facingMode,
+            hasMultipleCameras,
+            audioOutputDevices,
+            selectedAudioOutputId,
+            isSpeakerOn,
+            callHistory,
+            loadingHistory,
+            loadCallHistory,
+            deleteCallLog,
+            startCall,
+            acceptCall,
+            rejectCall,
+            endCall,
+            toggleVideo,
+            toggleAudio,
+            switchCamera,
+            toggleSpeakerMode,
+            selectAudioOutput,
+        ]
+    );
+
     return (
-        <VideoCallContext.Provider
-            value={{
-                incomingCall,
-                setIncomingCall,
-                localStream,
-                remoteStream,
-                callActive,
-                callStatus,
-                callType,
-                callPartner,
-                callDuration,
-                connectionQuality,
-                missedCallNotice,
-                setMissedCallNotice,
-                callError,
-                setCallError,
-                mediaPermissionHelp,
-                setMediaPermissionHelp,
-                acceptingCall,
-                activeCallChatId,
-                nativeCallNavigation,
-                clearNativeCallNavigation,
-                fcmRegistered,
-                fullScreenIntentAllowed,
-                refreshFullScreenIntent,
-                openFullScreenSettings,
-                isVideoEnabled,
-                isAudioEnabled,
-                facingMode,
-                hasMultipleCameras,
-                audioOutputDevices,
-                selectedAudioOutputId,
-                isSpeakerOn,
-                callHistory,
-                loadingHistory,
-                loadCallHistory,
-                deleteCallLog,
-                startCall,
-                acceptCall,
-                rejectCall,
-                endCall,
-                toggleVideo,
-                toggleAudio,
-                switchCamera,
-                toggleSpeakerMode,
-                selectAudioOutput,
-            }}
-        >
-            {children}
+        <VideoCallContext.Provider value={contextValue}>
+            <VideoCallMetricsContext.Provider value={metricsValue}>
+                {children}
+            </VideoCallMetricsContext.Provider>
         </VideoCallContext.Provider>
     );
 }

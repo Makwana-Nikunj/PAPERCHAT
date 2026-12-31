@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
-import { useVideoCall } from "../context/useVideoCall";
+import { useVideoCall, useVideoCallMetrics } from "../context/useVideoCall";
 import { useDraggablePosition } from "../hooks/useDraggablePosition";
 import { useEnsureHomeBackEntry } from "../hooks/useMobileBack";
-
-function formatCallDuration(sec) {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
+import CallTimer from "../components/CallTimer";
 
 export default function VideoCallPage() {
     const navigate = useNavigate();
@@ -24,8 +19,7 @@ export default function VideoCallPage() {
         callStatus,
         callType,
         callPartner,
-        callDuration,
-        connectionQuality,
+        callStartedAt,
         callError,
         setCallError,
         isVideoEnabled,
@@ -42,6 +36,7 @@ export default function VideoCallPage() {
         toggleSpeakerMode,
         selectAudioOutput,
     } = useVideoCall();
+    const { connectionQuality } = useVideoCallMetrics();
 
     const partnerName = location.state?.partnerName || callPartner?.name || "Friend";
     const partnerAvatar = location.state?.partnerAvatar || callPartner?.avatar;
@@ -158,7 +153,7 @@ export default function VideoCallPage() {
 
     const getInitial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
 
-    const statusLabel =
+    const statusText =
         callStatus === "calling"
             ? "Calling..."
             : callStatus === "ringing"
@@ -168,8 +163,11 @@ export default function VideoCallPage() {
                 : callStatus === "reconnecting"
                   ? "Reconnecting..."
                   : callStatus === "active"
-                    ? formatCallDuration(callDuration)
+                    ? null
                     : "Ended";
+
+    const renderStatusLabel = () =>
+        callStatus === "active" ? <CallTimer startedAt={callStartedAt} /> : statusText;
 
     const qualityColor =
         connectionQuality.level >= 3
@@ -201,7 +199,7 @@ export default function VideoCallPage() {
                         <span className="font-headline text-title-lg text-white leading-tight">{partnerName}</span>
                         <span className="font-mono text-label-md text-white/80">
                             {isVoiceCall ? "Voice call · " : "Video call · "}
-                            {statusLabel}
+                            {renderStatusLabel()}
                         </span>
                     </div>
                 </div>
@@ -249,7 +247,7 @@ export default function VideoCallPage() {
                                 </>
                             )}
                         </div>
-                        <div className="call-waiting-text">{statusLabel}</div>
+                        <div className="call-waiting-text">{renderStatusLabel()}</div>
                         <div className="call-waiting-name">{partnerName}</div>
                         {callStatus !== "active" && (
                             <div className="call-waiting-dots">

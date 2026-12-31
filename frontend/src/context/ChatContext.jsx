@@ -388,17 +388,24 @@ export function ChatProvider({ children }) {
             const previewText = getPreviewText();
 
             setChats((prev) => {
-                const updated = prev.map((chat) => {
+                let changed = false;
+                let targetIdx = -1;
+                const nextUnread = (chat) => (!isActive && !isOwn ? (chat.unread_count || 0) + 1 : 0);
+                const updated = prev.map((chat, i) => {
                     if (Number(chat.id) !== Number(message.chat_id)) return chat;
+                    changed = true;
+                    targetIdx = i;
                     return {
                         ...chat,
                         last_message: previewText,
                         last_message_time: message.created_at,
                         last_message_sender_id: message.sender_id,
                         last_message_status: message.status || "sent",
-                        unread_count: !isActive && !isOwn ? (chat.unread_count || 0) + 1 : 0,
+                        unread_count: nextUnread(chat),
                     };
                 });
+                if (!changed) return prev;
+                if (targetIdx === 0) return updated;
                 return [...updated].sort((a, b) => {
                     const ta = a.last_message_time ? new Date(a.last_message_time).getTime() : 0;
                     const tb = b.last_message_time ? new Date(b.last_message_time).getTime() : 0;
@@ -425,20 +432,28 @@ export function ChatProvider({ children }) {
                     !m.is_read ? { ...m, is_delivered: true, status: "delivered" } : null
                 );
             }
-            setMessages((prev) =>
-                prev.map((m) =>
-                    idSet.has(Number(m.id)) && !m.is_read
-                        ? { ...m, is_delivered: true, status: "delivered" }
-                        : m
-                )
-            );
-            setChats((prev) =>
-                prev.map((c) =>
-                    Number(c.id) === Number(chatId) && c.last_message_status === "sent"
-                        ? { ...c, last_message_status: "delivered" }
-                        : c
-                )
-            );
+            setMessages((prev) => {
+                let changed = false;
+                const next = prev.map((m) => {
+                    if (idSet.has(Number(m.id)) && !m.is_read && (!m.is_delivered || m.status !== "delivered")) {
+                        changed = true;
+                        return { ...m, is_delivered: true, status: "delivered" };
+                    }
+                    return m;
+                });
+                return changed ? next : prev;
+            });
+            setChats((prev) => {
+                let changed = false;
+                const next = prev.map((c) => {
+                    if (Number(c.id) === Number(chatId) && c.last_message_status === "sent") {
+                        changed = true;
+                        return { ...c, last_message_status: "delivered" };
+                    }
+                    return c;
+                });
+                return changed ? next : prev;
+            });
         };
 
         const handleMessagesRead = ({ chatId, messageIds }) => {
@@ -452,20 +467,28 @@ export function ChatProvider({ children }) {
                     status: "read",
                 }));
             }
-            setMessages((prev) =>
-                prev.map((m) =>
-                    idSet.has(Number(m.id))
-                        ? { ...m, is_delivered: true, is_read: true, status: "read" }
-                        : m
-                )
-            );
-            setChats((prev) =>
-                prev.map((c) =>
-                    Number(c.id) === Number(chatId)
-                        ? { ...c, last_message_status: "read", unread_count: 0 }
-                        : c
-                )
-            );
+            setMessages((prev) => {
+                let changed = false;
+                const next = prev.map((m) => {
+                    if (idSet.has(Number(m.id)) && (!m.is_read || !m.is_delivered || m.status !== "read")) {
+                        changed = true;
+                        return { ...m, is_delivered: true, is_read: true, status: "read" };
+                    }
+                    return m;
+                });
+                return changed ? next : prev;
+            });
+            setChats((prev) => {
+                let changed = false;
+                const next = prev.map((c) => {
+                    if (Number(c.id) === Number(chatId) && (c.last_message_status !== "read" || Number(c.unread_count || 0) !== 0)) {
+                        changed = true;
+                        return { ...c, last_message_status: "read", unread_count: 0 };
+                    }
+                    return c;
+                });
+                return changed ? next : prev;
+            });
         };
 
         const handleUserTyping = ({ chatId, userId, isTyping }) => {
@@ -962,48 +985,88 @@ export function ChatProvider({ children }) {
         );
     }, []);
 
+    const contextValue = useMemo(
+        () => ({
+            chats,
+            setChats,
+            activeChat,
+            messages,
+            requests,
+            loadingMessages,
+            onlineUsers,
+            typingUsers,
+            socketConnected,
+            connectionStatus,
+            syncError,
+            retrySync,
+            totalUnreadCount,
+            isUserOnline,
+            getPartnerLastSeen,
+            switchChat,
+            sendMessage,
+            forwardMessages,
+            editMessage,
+            deleteMessage,
+            deleteForMe,
+            deleteForEveryone,
+            reactToMessage,
+            pinMessage,
+            markChatRead,
+            emitTyping,
+            muteChat,
+            unmuteChat,
+            loadMessages,
+            loadChats,
+            loadRequests,
+            sendRequest,
+            acceptRequest,
+            rejectRequest,
+            addChat,
+            removeChat,
+            clearChat,
+        }),
+        [
+            chats,
+            activeChat,
+            messages,
+            requests,
+            loadingMessages,
+            onlineUsers,
+            typingUsers,
+            socketConnected,
+            connectionStatus,
+            syncError,
+            retrySync,
+            totalUnreadCount,
+            isUserOnline,
+            getPartnerLastSeen,
+            switchChat,
+            sendMessage,
+            forwardMessages,
+            editMessage,
+            deleteMessage,
+            deleteForMe,
+            deleteForEveryone,
+            reactToMessage,
+            pinMessage,
+            markChatRead,
+            emitTyping,
+            muteChat,
+            unmuteChat,
+            loadMessages,
+            loadChats,
+            loadRequests,
+            sendRequest,
+            acceptRequest,
+            rejectRequest,
+            addChat,
+            removeChat,
+            clearChat,
+        ]
+    );
+
     return (
-        <ChatContext.Provider
-            value={{
-                chats,
-                setChats,
-                activeChat,
-                messages,
-                requests,
-                loadingMessages,
-                onlineUsers,
-                typingUsers,
-                socketConnected,
-                connectionStatus,
-                syncError,
-                retrySync,
-                totalUnreadCount,
-                isUserOnline,
-                getPartnerLastSeen,
-                switchChat,
-                sendMessage,
-                forwardMessages,
-                editMessage,
-                deleteMessage,
-                deleteForMe,
-                deleteForEveryone,
-                reactToMessage,
-                pinMessage,
-                markChatRead,
-                emitTyping,
-                muteChat,
-                unmuteChat,
-                loadMessages,
-                loadChats,
-                loadRequests,
-                sendRequest,
-                acceptRequest,
-                rejectRequest,
-                addChat,
-                removeChat,
-                clearChat,
-            }}
-        >
+        <ChatContext.Provider value={contextValue}>
             {children}
         </ChatContext.Provider>
     );

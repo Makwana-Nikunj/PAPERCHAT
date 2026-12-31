@@ -1,17 +1,38 @@
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { useVideoCall } from "../context/useVideoCall";
+import { useVideoCall, useVideoCallMetrics } from "../context/useVideoCall";
 import { useDraggablePosition } from "../hooks/useDraggablePosition";
-
-function formatDuration(sec) {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
+import CallTimer from "./CallTimer";
 
 function getInitial(name) {
     return name ? name.charAt(0).toUpperCase() : "?";
+}
+
+function PiPQualityDot() {
+    const { connectionQuality } = useVideoCallMetrics();
+    const qualityDotClass =
+        connectionQuality?.level >= 3
+            ? "bg-whatsapp-bright"
+            : connectionQuality?.level === 2
+              ? "bg-amber-400"
+              : "bg-red-400";
+    return <span className={`w-2 h-2 rounded-full shrink-0 ${qualityDotClass}`} aria-hidden="true" />;
+}
+
+function renderPiPStatusText(callStatus, callStartedAt, className) {
+    if (callStatus === "active") {
+        return <CallTimer startedAt={callStartedAt} className={className} />;
+    }
+    const text =
+        callStatus === "calling"
+            ? "Calling..."
+            : callStatus === "connecting"
+              ? "Connecting..."
+              : callStatus === "reconnecting"
+                ? "Reconnecting..."
+                : callStatus;
+    return <span className={className}>{text}</span>;
 }
 
 /**
@@ -29,8 +50,7 @@ export default function CallPiPOverlay() {
         callStatus,
         callType,
         callPartner,
-        callDuration,
-        connectionQuality,
+        callStartedAt,
         activeCallChatId,
         isAudioEnabled,
         isVideoEnabled,
@@ -87,24 +107,6 @@ export default function CallPiPOverlay() {
     const myName = user?.display_name || user?.username || "You";
     const myAvatar = user?.avatar;
 
-    const statusText =
-        callStatus === "active"
-            ? formatDuration(callDuration)
-            : callStatus === "calling"
-              ? "Calling..."
-              : callStatus === "connecting"
-                ? "Connecting..."
-                : callStatus === "reconnecting"
-                  ? "Reconnecting..."
-                  : callStatus;
-
-    const qualityDotClass =
-        connectionQuality?.level >= 3
-            ? "bg-whatsapp-bright"
-            : connectionQuality?.level === 2
-              ? "bg-amber-400"
-              : "bg-red-400";
-
     const expandToFullCall = () => {
         navigate(`/call/${targetChatId}`, {
             state: {
@@ -150,8 +152,8 @@ export default function CallPiPOverlay() {
                     <div className="min-w-0 flex-1" onClick={expandToFullCall}>
                         <div className="font-title text-title-md truncate">{partnerName}</div>
                         <div className="font-mono text-label-sm opacity-85 flex items-center gap-1.5">
-                            <span className={`w-2 h-2 rounded-full ${qualityDotClass}`} aria-hidden="true" />
-                            <span>{statusText}</span>
+                            <PiPQualityDot />
+                            {renderPiPStatusText(callStatus, callStartedAt, "font-mono text-[11px] text-white/85 shrink-0")}
                         </div>
                     </div>
                 </div>
@@ -227,16 +229,16 @@ export default function CallPiPOverlay() {
                             )}
                         </div>
                         <span className="font-title text-title-lg text-white truncate max-w-full">{partnerName}</span>
-                        <span className="font-mono text-label-md text-white/75">{statusText}</span>
+                        {renderPiPStatusText(callStatus, callStartedAt, "font-mono text-label-md text-white/75")}
                     </div>
                 )}
 
                 {/* Top Overlay: Partner Name, Live Duration & Expand Button */}
                 <div className="absolute top-0 inset-x-0 px-3 py-2.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-xs">
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${qualityDotClass}`} aria-hidden="true" />
+                    <div className="min-w-0 flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/65">
                         <span className="font-label text-label-sm text-white truncate max-w-[140px]">{partnerName}</span>
-                        <span className="font-mono text-[11px] text-white/85 shrink-0">{statusText}</span>
+                        <PiPQualityDot />
+                        {renderPiPStatusText(callStatus, callStartedAt, "font-mono text-[11px] text-white/85 shrink-0")}
                     </div>
                     <button
                         type="button"

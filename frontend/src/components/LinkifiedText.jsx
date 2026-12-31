@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
 const ChattlySettings = registerPlugin("ChattlySettings");
@@ -45,7 +46,7 @@ function toSafeHttpHref(displayUrl) {
     }
 }
 
-export default function LinkifiedText({ text, disabled = false }) {
+function LinkifiedText({ text, disabled = false }) {
     if (!text) return null;
 
     const parts = [];
@@ -114,3 +115,5 @@ export default function LinkifiedText({ text, disabled = false }) {
         return part.value;
     });
 }
+
+export default memo(LinkifiedText);
