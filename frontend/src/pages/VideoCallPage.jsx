@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
-import { useVideoCall, useVideoCallMetrics } from "../context/useVideoCall";
+import { useVideoCall } from "../context/useVideoCall";
 import { useDraggablePosition } from "../hooks/useDraggablePosition";
 import { useEnsureHomeBackEntry } from "../hooks/useMobileBack";
 import CallTimer from "../components/CallTimer";
@@ -36,7 +36,6 @@ export default function VideoCallPage() {
         toggleSpeakerMode,
         selectAudioOutput,
     } = useVideoCall();
-    const { connectionQuality } = useVideoCallMetrics();
 
     const partnerName = location.state?.partnerName || callPartner?.name || "Friend";
     const partnerAvatar = location.state?.partnerAvatar || callPartner?.avatar;
@@ -45,7 +44,6 @@ export default function VideoCallPage() {
     const localVideoRef = useRef(null);
     const remoteVideoRef = useRef(null);
     const remoteAudioRef = useRef(null);
-    const [isBrowserPiP, setIsBrowserPiP] = useState(false);
     const [showAudioMenu, setShowAudioMenu] = useState(false);
     const [showControls, setShowControls] = useState(true);
     const {
@@ -97,19 +95,6 @@ export default function VideoCallPage() {
         }
     }, [selectedAudioOutputId, isVoiceCall, remoteStream]);
 
-    // Monitor browser Picture-in-Picture state
-    useEffect(() => {
-        const onEnter = () => setIsBrowserPiP(true);
-        const onLeave = () => setIsBrowserPiP(false);
-        const videoEl = remoteVideoRef.current;
-        videoEl?.addEventListener("enterpictureinpicture", onEnter);
-        videoEl?.addEventListener("leavepictureinpicture", onLeave);
-        return () => {
-            videoEl?.removeEventListener("enterpictureinpicture", onEnter);
-            videoEl?.removeEventListener("leavepictureinpicture", onLeave);
-        };
-    }, [remoteStream]);
-
     // If call ended (by other side), navigate back
     useEffect(() => {
         if (callStatus === "idle" && !callActive) {
@@ -142,25 +127,6 @@ export default function VideoCallPage() {
         });
     };
 
-    const handleToggleBrowserPiP = async () => {
-        const videoEl = remoteVideoRef.current;
-        if (!videoEl || isVoiceCall) {
-            handleMinimizeToInAppPiP();
-            return;
-        }
-        try {
-            if (document.pictureInPictureElement) {
-                await document.exitPictureInPicture();
-            } else if (document.pictureInPictureEnabled && typeof videoEl.requestPictureInPicture === "function") {
-                await videoEl.requestPictureInPicture();
-            } else {
-                handleMinimizeToInAppPiP();
-            }
-        } catch {
-            handleMinimizeToInAppPiP();
-        }
-    };
-
     const getInitial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
 
     const statusText =
@@ -179,13 +145,6 @@ export default function VideoCallPage() {
     const renderStatusLabel = () =>
         callStatus === "active" ? <CallTimer startedAt={callStartedAt} /> : statusText;
 
-    const qualityColor =
-        connectionQuality.level >= 3
-            ? "text-whatsapp-bright"
-            : connectionQuality.level === 2
-              ? "text-amber-400"
-              : "text-red-400";
-
     return (
         <div className="call-page">
             {/* Hidden audio element for voice calls */}
@@ -194,7 +153,7 @@ export default function VideoCallPage() {
             {/* Top Bar: Minimize | Name & Live Timer | Connection Quality */}
             <div
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute top-0 left-0 right-0 z-20 px-4 pt-4 pb-8 grid grid-cols-[auto_1fr_auto] items-start gap-3 bg-gradient-to-b from-black/60 via-black/25 to-transparent transition-all duration-200 ease-out ${
+                className={`absolute top-0 left-0 right-0 z-20 px-4 pt-[max(16px,env(safe-area-inset-top))] pb-8 grid grid-cols-[auto_1fr_auto] items-start gap-3 bg-gradient-to-b from-black/60 via-black/25 to-transparent transition-all duration-200 ease-out ${
                     controlsVisible ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-4 pointer-events-none"
                 }`}
             >
@@ -220,24 +179,8 @@ export default function VideoCallPage() {
                     </span>
                 </div>
 
-                {/* Right slot: compact connection quality pill (preserves FR-74 without crowding name) */}
-                {callStatus === "active" || callStatus === "reconnecting" ? (
-                    <div
-                        title={`${connectionQuality.label}${connectionQuality.rttMs !== null ? ` · ${connectionQuality.rttMs}ms` : ""}`}
-                        className="inline-flex items-center gap-1 px-2.5 h-11 rounded-full bg-[#181f22]/80 text-white shrink-0"
-                    >
-                        <span className={`material-symbols-outlined text-[18px] ${qualityColor}`} aria-hidden="true">
-                            {connectionQuality.level === 1 ? "signal_cellular_1_bar" : "signal_cellular_alt"}
-                        </span>
-                        {connectionQuality.rttMs !== null && (
-                            <span className="font-mono text-[11px] text-white/90 hidden sm:inline">
-                                {connectionQuality.rttMs}ms
-                            </span>
-                        )}
-                    </div>
-                ) : (
-                    <div className="w-11 h-11 shrink-0" aria-hidden="true" />
-                )}
+                {/* Spacer to keep partner name and timer perfectly centered */}
+                <div className="w-11 h-11 shrink-0" aria-hidden="true" />
             </div>
 
             {/* Call Error Banner */}
@@ -296,7 +239,7 @@ export default function VideoCallPage() {
                 )}
             </div>
 
-            {/* Local Video — Draggable Self-View (expands when controls visible, shrinks to corner when hidden) */}
+            {/* Local Video — Draggable Self-View (keeps fixed size when controls hide) */}
             {!isVoiceCall && (
                 <div
                     ref={localBoxRef}
@@ -310,9 +253,9 @@ export default function VideoCallPage() {
                         handleScreenTap();
                     }}
                     title="Tap to toggle controls · Drag to move"
-                    className={`call-local-container ${!controlsVisible ? "is-compact" : ""} ${
-                        !isVideoEnabled ? "video-off" : ""
-                    } ${isLocalDragging ? "is-dragging" : ""}`}
+                    className={`call-local-container ${!isVideoEnabled ? "video-off" : ""} ${
+                        isLocalDragging ? "is-dragging" : ""
+                    }`}
                 >
                     {localStream ? (
                         <>
@@ -347,7 +290,7 @@ export default function VideoCallPage() {
                         }}
                         title={`Switch camera (${facingMode === "user" ? "Front" : "Rear"})`}
                         aria-label="Switch front and rear camera"
-                        className={`absolute top-2.5 right-2.5 inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#181f22]/75 hover:bg-[#181f22] text-white shadow-md transition-opacity duration-200 cursor-pointer ${
+                        className={`absolute top-2.5 right-2.5 inline-flex items-center justify-center w-10 h-10 rounded-full bg-[#181f22]/75 hover:bg-[#181f22] text-white shadow-md transition-opacity duration-200 cursor-pointer ${
                             controlsVisible ? "opacity-100" : "opacity-0 pointer-events-none"
                         }`}
                     >
@@ -361,7 +304,7 @@ export default function VideoCallPage() {
             {/* Bottom Floating Control Pill */}
             <div
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute bottom-0 left-0 right-0 z-20 px-4 pb-5 pt-6 flex justify-center transition-all duration-200 ease-out ${
+                className={`absolute bottom-0 left-0 right-0 z-20 px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-6 flex justify-center transition-all duration-200 ease-out ${
                     controlsVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6 pointer-events-none"
                 }`}
             >
@@ -418,25 +361,6 @@ export default function VideoCallPage() {
                                 </div>
                             )}
                         </div>
-                    )}
-
-                    {/* Video-only: Browser PiP toggle */}
-                    {!isVoiceCall && (
-                        <button
-                            type="button"
-                            className={`inline-flex items-center justify-center w-12 h-12 rounded-full transition-colors cursor-pointer ${
-                                isBrowserPiP
-                                    ? "bg-whatsapp-bright text-[#111b21]"
-                                    : "bg-white/15 text-white hover:bg-white/25"
-                            }`}
-                            onClick={handleToggleBrowserPiP}
-                            title="Picture-in-Picture"
-                            aria-label="Toggle Picture-in-Picture"
-                        >
-                            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-                                picture_in_picture_alt
-                            </span>
-                        </button>
                     )}
 
                     {/* Video-only: Camera On/Off */}

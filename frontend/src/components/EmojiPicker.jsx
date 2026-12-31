@@ -62,7 +62,7 @@ export default function EmojiPicker({ onSelect }) {
     return (
         <div
             onClick={(e) => e.stopPropagation()}
-            className="w-72 sm:w-80 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant shadow-xl overflow-hidden flex flex-col"
+            className="w-72 sm:w-80 max-w-[calc(100vw-16px)] rounded-xl bg-light-surface-container-lowest border border-light-outline-variant shadow-xl overflow-hidden flex flex-col"
         >
             {/* Category Tabs */}
             <div className="flex items-center border-b border-light-outline-variant/50 bg-light-surface-container-low px-1 py-1 gap-1">

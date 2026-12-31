@@ -229,16 +229,16 @@ export default function CallPiPOverlay() {
                             )}
                         </div>
                         <span className="font-title text-title-lg text-white truncate max-w-full">{partnerName}</span>
-                        {renderPiPStatusText(callStatus, callStartedAt, "font-mono text-label-md text-white/75")}
+                        {callStatus !== "active" &&
+                            renderPiPStatusText(callStatus, callStartedAt, "font-mono text-label-md text-white/75")}
                     </div>
                 )}
 
-                {/* Top Overlay: Partner Name, Live Duration & Expand Button */}
+                {/* Top Overlay: Partner Name, Quality Dot & Expand Button */}
                 <div className="absolute top-0 inset-x-0 px-3 py-2.5 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between gap-2">
                     <div className="min-w-0 flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/65">
                         <span className="font-label text-label-sm text-white truncate max-w-[140px]">{partnerName}</span>
                         <PiPQualityDot />
-                        {renderPiPStatusText(callStatus, callStartedAt, "font-mono text-[11px] text-white/85 shrink-0")}
                     </div>
                     <button
                         type="button"

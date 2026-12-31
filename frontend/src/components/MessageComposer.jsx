@@ -447,7 +447,7 @@ const MessageComposer = forwardRef(function MessageComposer(
             ) : (
                 <form
                     onSubmit={handleSend}
-                    className="relative px-2 pt-1 pb-1.5 md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
+                    className="relative px-2 pt-1 pb-[max(6px,env(safe-area-inset-bottom))] md:px-gutter-md md:py-gutter-sm md:bg-light-surface-container-low md:border-t md:border-light-outline-variant/50 flex items-center gap-gutter-xs md:gap-gutter-sm shrink-0"
                 >
                     <input
                         ref={fileInputRef}

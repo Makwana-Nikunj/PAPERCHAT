@@ -14,7 +14,7 @@
     --color-on-whatsapp-mint: #181D1B;
     --color-whatsapp-sand: #EFEAE2;
     --color-whatsapp-bright: #25D366;
-    --color-read-blue: #006686;
+    --color-read-blue: #34B7F1;
 
     /* Light Surface & Brand Palette */
     --color-light-primary: #006552;
@@ -344,28 +344,22 @@ body,
 
 .call-local-container {
     position: absolute;
-    bottom: 108px;
+    bottom: max(108px, calc(88px + env(safe-area-inset-bottom)));
     right: 16px;
     width: 148px;
     height: 212px;
+    max-width: 38vw;
+    max-height: 36vh;
     border-radius: 16px;
     border: 1.5px solid rgba(255, 255, 255, 0.2);
     overflow: hidden;
     z-index: 15;
     background: #1C211F;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-    transition: width 240ms ease, height 240ms ease, bottom 240ms ease, right 240ms ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
     touch-action: none;
     user-select: none;
     cursor: grab;
-}
-
-.call-local-container.is-compact {
-    bottom: 20px;
-    right: 16px;
-    width: 80px;
-    height: 114px;
-    border-radius: 12px;
 }
 
 @media (min-width: 768px) {
@@ -374,13 +368,8 @@ body,
         right: 24px;
         width: 168px;
         height: 236px;
-    }
-
-    .call-local-container.is-compact {
-        bottom: 24px;
-        right: 24px;
-        width: 96px;
-        height: 136px;
+        max-width: none;
+        max-height: none;
     }
 }
 

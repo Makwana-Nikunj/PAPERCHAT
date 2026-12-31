@@ -95,6 +95,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
     const prevScrollHeightRef = useRef(null);
     const prevVisibleLenRef = useRef(0);
     const prevMessagesLenRef = useRef(0);
+    const prevLastMsgIdRef = useRef(null);
     const initialScrolledChatRef = useRef(null);
     const loadingOlderRef = useRef(false);
     const pendingJumpIdRef = useRef(null);
@@ -156,6 +157,7 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         prevScrollHeightRef.current = null;
         prevVisibleLenRef.current = 0;
         prevMessagesLenRef.current = 0;
+        prevLastMsgIdRef.current = null;
         initialScrolledChatRef.current = null;
         loadingOlderRef.current = false;
         pendingJumpIdRef.current = null;
@@ -175,16 +177,22 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
         loadingOlderRef.current = false;
     }, [visibleMessages.length]);
 
-    // Scroll inner message list: instant on chat open, smooth only for new message when near bottom or own
+    // Scroll inner message list: instant on chat open, smooth ONLY when a new message is appended at the bottom
     useEffect(() => {
         const el = messagesContainerRef.current;
+        const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+        const lastMsgId = lastMsg ? String(lastMsg.id) : null;
+
         if (!el || loadingMessages) {
             prevMessagesLenRef.current = messages.length;
+            prevLastMsgIdRef.current = lastMsgId;
             return;
         }
 
         const prevLen = prevMessagesLenRef.current;
+        const prevLastId = prevLastMsgIdRef.current;
         prevMessagesLenRef.current = messages.length;
+        prevLastMsgIdRef.current = lastMsgId;
 
         if (prevScrollHeightRef.current !== null || loadingOlderRef.current) return;
 
@@ -197,8 +205,10 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             return;
         }
 
-        if (messages.length > prevLen && prevLen > 0) {
-            const lastMsg = messages[messages.length - 1];
+        // Only auto-scroll when a genuinely new message was appended at the end (never when older messages are prepended)
+        const hasNewBottomMessage =
+            messages.length > prevLen && prevLen > 0 && lastMsgId !== null && lastMsgId !== prevLastId;
+        if (hasNewBottomMessage) {
             const isOwnLast = Number(lastMsg?.sender_id) === Number(userIdRef.current);
             const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
             if (isOwnLast || distanceFromBottom < 200) {
@@ -912,7 +922,8 @@ export default function ChatThread({ chat, onBack, showBackAlways = false, onSta
             <div
                 ref={messagesContainerRef}
                 onScroll={handleContainerScroll}
-                className="flex-1 min-h-0 p-gutter-md md:p-gutter-xl flex flex-col gap-gutter-sm overflow-y-auto overflow-x-hidden overscroll-contain"
+                style={{ overflowAnchor: "none" }}
+                className="flex-1 min-h-0 px-gutter-sm md:px-gutter-lg py-gutter-sm flex flex-col gap-[3px] overflow-y-auto overflow-x-hidden overscroll-contain"
             >
                 {loadingMessages ? (
                     <div className="flex-1 flex items-center justify-center">
